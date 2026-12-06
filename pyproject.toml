@@ -1,0 +1,237 @@
+[project]
+authors = [
+  { name = "Nathaniel Starkman", email = "nstarman@users.noreply.github.com" },
+]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Science/Research",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: BSD License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Scientific/Engineering",
+  "Topic :: Scientific/Engineering :: Mathematics",
+  "Typing :: Typed",
+]
+dependencies = [
+  "equinox>=0.13.2",
+  "jax>=0.7.2",
+  "jaxtyping>=0.3.3",
+  'plum-dispatch>=2.5.7; python_version < "3.14"',
+  'plum-dispatch>=2.9.0; python_version >= "3.14"',
+  "quax>=0.4.6",
+]
+description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"
+dynamic = ["version"]
+keywords = [
+  "compensated",
+  "double-double",
+  "double-word",
+  "float-float",
+  "jax",
+  "precision",
+  "quax",
+]
+name = "dwax"
+readme = "README.md"
+requires-python = ">=3.11"
+
+[project.urls]
+"Bug Tracker" = "https://github.com/nstarman/dwax/issues"
+Changelog     = "https://github.com/nstarman/dwax/releases"
+Discussions   = "https://github.com/nstarman/dwax/discussions"
+Documentation = "https://nstarman.github.io/dwax"
+Homepage      = "https://github.com/nstarman/dwax"
+
+
+[build-system]
+build-backend = "hatchling.build"
+requires      = ["hatchling", "hatch-vcs"]
+
+
+[dependency-groups]
+build = ["hatchling>=1.28.0"]
+dev = [
+  "cz-conventional-gitmoji>=0.6.1",
+  { include-group = "build" },
+  { include-group = "docs" },
+  { include-group = "jupyter" },
+  { include-group = "lint" },
+  { include-group = "nox" },
+  { include-group = "test" },
+]
+docs = [
+  "hippogriffe==0.2.2",
+  "mkdocstrings[python]==1.0.3",
+  "pymdown-extensions==11.0.1",
+  "zensical",
+]
+jupyter = ["ipykernel>=6.29.5"]
+lint = [
+  "mypy>=1.19.0",
+  "prek>=0.3.11",
+  "pylint>=4.0.3",
+  "pyright>=1.1.407",
+  "ruff>=0.14.6",
+]
+nox = ["nox>=2025.11.12", "nox-uv>=0.6.3"]
+test = [
+  "numpy>=2.0",
+  "pytest>=9.0.0",
+  "pytest-cov>= 6.2.1",
+  "pytest-env>=1.1.5",
+  "pytest-github-actions-annotate-failures>=0.3.0", # only applies to GHA
+  "sybil[pytest]>=9.2.0",
+]
+
+
+[tool.hatch]
+build.hooks.vcs.version-file = "src/dwax/_version.py"
+version.source               = "vcs"
+
+
+[tool.codespell]
+ignore-words-list = """
+    fro,
+"""
+skip = ["uv.lock"]
+
+
+[tool.commitizen]
+name = "cz_gitmoji"
+
+
+[tool.coverage]
+report.exclude_lines = ['pragma: no cover', '\.\.\.', 'if TYPE_CHECKING:']
+run.source           = ["dwax"]
+
+
+[tool.mypy]
+disallow_incomplete_defs = false
+disallow_untyped_calls = false # jax.numpy.finfo, Primitive.bind
+disallow_untyped_defs = false
+enable_error_code = [
+  "ignore-without-code",
+  "redundant-expr",
+  "truthy-bool",
+  "unused-ignore",
+]
+files = ["src"]
+python_version = "3.11"
+strict = true
+warn_return_any = false
+warn_unreachable = true
+warn_unused_configs = true
+
+[[tool.mypy.overrides]]
+disallow_incomplete_defs = true
+disallow_untyped_defs    = true
+module                   = "dwax.*"
+
+[[tool.mypy.overrides]]
+ignore_missing_imports = true
+module                 = ["equinox.*", "jax.*", "jaxtyping.*", "plum.*", "quax.*"]
+
+
+[tool.pyright]
+include                            = ["src"]
+reportUnnecessaryTypeIgnoreComment = "error"
+
+
+[tool.pylint]
+ignore-paths = [".*/_version.py"]
+messages_control.disable = [
+  "C0415",                    # Import outside toplevel -- handled by ruff
+  "design",
+  "fixme",
+  "function-redefined",       # plum multiple dispatch
+  "invalid-name",             # math-style names (hi, lo, x, y)
+  "line-too-long",
+  "missing-module-docstring",
+  "redefined-builtin",
+  "unused-argument",          # handled by ruff
+  "useless-import-alias",     # handled by ruff
+  "wrong-import-position",
+  "R0801",                    # Similar lines
+]
+py-version = "3.11"
+reports.output-format = "colorized"
+similarities.ignore-imports = "yes"
+
+
+[tool.pytest.ini_options]
+addopts = ["-ra", "--showlocals", "--strict-markers", "--strict-config"]
+filterwarnings = [
+  "error",
+  # jaxtyping
+  "ignore:ast\\.Str is deprecated and will be removed in Python 3.14:DeprecationWarning",
+  # jax
+  "ignore:jax\\.core\\.pp_eqn_rules is deprecated:DeprecationWarning",
+]
+log_cli_level = "INFO"
+log_level = "INFO"
+minversion = "8.3"
+testpaths = ["src", "docs", "tests"]
+xfail_strict = true
+
+
+[tool.pytest_env]
+JAX_CHECK_TRACER_LEAKS = 1
+
+
+[tool.ruff]
+[tool.ruff.lint]
+extend-select = ["ALL"]
+ignore = [
+  "A001",    # Variable is shadowing a Python builtin
+  "A002",    # Argument is shadowing a Python builtin
+  "ANN401",  # Dynamically typed expressions (typing.Any) are disallowed
+  "ARG001",  # Unused function argument  <- dispatch rules take all params
+  "COM812",  # Missing trailing comma
+  "D203",    # one-blank-line-before-class
+  "D213",    # Multi-line docstring summary should start at the second line
+  "ERA001",  # Found commented-out code
+  "F811",    # Redefinition of unused variable  <- plum
+  "FIX002",  # Line contains TODO, consider resolving the issue
+  "ISC001",  # handled by formatter
+  "PLR2004", # Magic value used in comparison
+  "RUF022",  # `__all__` is not sorted
+  "TD002",   # Missing author in TODO; try: `# TODO(<author_name>): .
+  "TD003",   # Missing issue link on the line following this TODO
+]
+
+[tool.ruff.lint.isort]
+combine-as-imports     = true
+extra-standard-library = ["typing_extensions"]
+
+[tool.ruff.lint.per-file-ignores]
+"__init__.py" = ["F403"]
+"docs/**" = ["INP001"]
+"noxfile.py" = ["T20"]
+"tests/**" = [
+  "ANN",
+  "ARG005",
+  "B905",
+  "FBT003",
+  "D",
+  "FBT001",
+  "INP001",
+  "N816",
+  "PLR0913",
+  "PLR2004",
+  "S101",
+  "T20",
+  "TID252",
+]
+
+[tool.ruff.lint.pydocstyle]
+convention = "numpy"
+
+[tool.repo-review]
+ignore = ["PC140"]

@@ -1,0 +1,131 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import quax
+
+from dwax import DoubleWord
+
+from .conftest import TOL, max_rel_err, random_dw, to_dec
+
+N = 300
+
+CASES = {
+    "add": (lambda x, y: x + y, lambda x, y: x + y),
+    "sub": (lambda x, y: x - y, lambda x, y: x - y),
+    "mul": (lambda x, y: x * y, lambda x, y: x * y),
+    "div": (lambda x, y: x / y, lambda x, y: x / y),
+    "square_sum": (lambda x, y: x * x + y * y, lambda x, y: x * x + y * y),
+    "poly": (
+        lambda x, y: 3 * x**3 + 2 * x * y + y / x,
+        lambda x, y: 3 * x**3 + 2 * x * y + y / x,
+    ),
+    "neg_pow": (lambda x, y: x**-2, lambda x, y: 1 / (x * x)),
+}
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("case", list(CASES))
+def test_binary(dtype, case, jit):
+    fn, ref_fn = CASES[case]
+    rng = np.random.default_rng(0)
+    x, y = random_dw(rng, N, dtype), random_dw(rng, N, dtype)
+    f = quax.quaxify(fn)
+    out = (jax.jit(f) if jit else f)(x, y)
+    assert isinstance(out, DoubleWord)
+    assert out.dtype == jnp.dtype(dtype)
+    ref = [ref_fn(a, b) for a, b in zip(to_dec(x), to_dec(y))]
+    # `sub` can cancel; measure it against the operands' scale instead.
+    if case == "sub":
+        got = to_dec(out)
+        scale = [abs(a) + abs(b) for a, b in zip(to_dec(x), to_dec(y))]
+        err = max(float(abs(g - r) / s) for g, r, s in zip(got, ref, scale))
+    else:
+        err = max_rel_err(out, ref)
+    assert err < TOL[dtype]
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_sqrt(dtype, jit):
+    x = random_dw(np.random.default_rng(1), N, dtype)
+    f = quax.quaxify(jnp.sqrt)
+    out = (jax.jit(f) if jit else f)(x)
+    assert max_rel_err(out, [v.sqrt() for v in to_dec(x)]) < TOL[dtype]
+
+
+def test_abs_sign_max_min(dtype):
+    rng = np.random.default_rng(2)
+    x = random_dw(rng, N, dtype, lo=-2, hi=2)
+    y = random_dw(rng, N, dtype, lo=-2, hi=2)
+    out = jax.jit(
+        quax.quaxify(lambda x, y: (abs(x), jnp.maximum(x, y), jnp.minimum(x, y)))
+    )(x, y)
+    dx, dy = to_dec(x), to_dec(y)
+    assert list(to_dec(out[0])) == [abs(v) for v in dx]
+    assert list(to_dec(out[1])) == [max(a, b) for a, b in zip(dx, dy)]
+    assert list(to_dec(out[2])) == [min(a, b) for a, b in zip(dx, dy)]
+
+
+def test_mixed_with_plain_array(dtype):
+    x = random_dw(np.random.default_rng(3), N, dtype)
+    a = jnp.full((N,), 3, dtype)
+    out = jax.jit(quax.quaxify(lambda x, a: a * x + 1))(x, a)
+    assert max_rel_err(out, [3 * v + 1 for v in to_dec(x)]) < TOL[dtype]
+
+
+def test_wider_array_promotes_like_jax():
+    # float32 parts times a float64 array: JAX promotes to float64, and the
+    # DoubleWord widens to a plain float64 array (its sum, nearly exact).
+    jax.config.update("jax_enable_x64", True)
+    try:
+        x = DoubleWord.from_parts(
+            jnp.ones(3, jnp.float32), jnp.full(3, 1e-9, jnp.float32)
+        )
+        c = jnp.asarray([0.1, 0.2, 0.3], jnp.float64)
+        out = quax.quaxify(lambda x, c: x * c)(x, c)
+        assert not isinstance(out, DoubleWord)
+        assert out.dtype == jnp.float64
+        expected = (np.float64(x.hi) + np.float64(x.lo)) * np.asarray(c)
+        np.testing.assert_allclose(np.asarray(out), expected, rtol=1e-15)
+    finally:
+        jax.config.update("jax_enable_x64", False)
+
+
+@pytest.mark.parametrize("op", ["lt", "le", "gt", "ge", "eq", "ne"])
+def test_comparisons(dtype, op):
+    rng = np.random.default_rng(4)
+    x = random_dw(rng, N, dtype)
+    # Same hi, different lo: only `lo` can decide.
+    y = DoubleWord(x.hi, jnp.where(jnp.arange(N) % 2 == 0, x.lo, -x.lo))
+    fn = getattr(
+        jnp,
+        {
+            "lt": "less",
+            "le": "less_equal",
+            "gt": "greater",
+            "ge": "greater_equal",
+            "eq": "equal",
+            "ne": "not_equal",
+        }[op],
+    )
+    out = np.asarray(jax.jit(quax.quaxify(fn))(x, y))
+    pyop = {
+        "lt": "__lt__",
+        "le": "__le__",
+        "gt": "__gt__",
+        "ge": "__ge__",
+        "eq": "__eq__",
+        "ne": "__ne__",
+    }[op]
+    ref = [getattr(a, pyop)(b) for a, b in zip(to_dec(x), to_dec(y))]
+    assert list(out) == ref
+
+
+def test_float16_well_scaled():
+    rng = np.random.default_rng(5)
+    x = DoubleWord.from_numpy(rng.uniform(0.5, 2, 200), jnp.float16)
+    y = DoubleWord.from_numpy(rng.uniform(0.5, 2, 200), jnp.float16)
+    out = jax.jit(quax.quaxify(lambda x, y: x * y + x))(x, y)
+    ref = [a * b + a for a, b in zip(to_dec(x), to_dec(y))]
+    assert max_rel_err(out, ref) < 2.0**-19  # ~22 bits, vs 11 for one float16

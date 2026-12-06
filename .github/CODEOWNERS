@@ -1,0 +1,5 @@
+# CODEOWNERS - Defines who must review changes to specific files
+# See: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
+
+# GitHub workflows and configuration files require review from the repository owner
+/.github/ @nstarman

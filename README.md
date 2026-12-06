@@ -1,0 +1,74 @@
+<h1 align='center'> dwax </h1>
+<h3 align="center">Compensated double-word arithmetic for <code>JAX</code></h3>
+
+<p align="center">
+    <a href="https://pypi.org/project/dwax/"> <img alt="PyPI: dwax" src="https://img.shields.io/pypi/v/dwax?style=flat" /> </a>
+    <a href="https://pypi.org/project/dwax/"> <img alt="PyPI versions: dwax" src="https://img.shields.io/pypi/pyversions/dwax" /> </a>
+    <a href="https://nstarman.github.io/dwax/"> <img alt="Docs" src="https://img.shields.io/badge/read_docs-here-orange" /> </a>
+    <a href="https://pypi.org/project/dwax/"> <img alt="dwax license" src="https://img.shields.io/github/license/nstarman/dwax" /> </a>
+</p>
+<p align="center">
+    <a href="https://github.com/nstarman/dwax/actions/workflows/ci.yml"> <img alt="CI status" src="https://github.com/nstarman/dwax/actions/workflows/ci.yml/badge.svg?branch=main" /> </a>
+    <a href="https://codecov.io/gh/nstarman/dwax"> <img alt="codecov" src="https://codecov.io/gh/nstarman/dwax/graph/badge.svg" /> </a>
+    <a href="https://scientific-python.org/specs/spec-0000/"> <img alt="SPEC 0" src="https://img.shields.io/badge/SPEC-0-green?labelColor=%23004811&color=%235CA038" /> </a>
+    <a href="https://docs.astral.sh/ruff/"> <img alt="ruff" src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/charliermarsh/ruff/main/assets/badge/v2.json" /> </a>
+    <a href="https://pre-commit.com"> <img alt="pre-commit" src="https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit" /> </a>
+</p>
+
+---
+
+`dwax` stores each number as an unevaluated sum `hi + lo` of two floats of the
+same dtype, and uses error-free transformations so the pair carries twice the
+precision of one: about 14 decimal digits from two float32s, about 32 from two
+float64s ("double-double").
+
+It is built on [`quax`](https://github.com/nstarman/quax), so existing JAX code
+(`jnp.sum`, `x @ y`, `jnp.where`, a solver you did not write) runs on it
+unchanged under `jit`, `vmap` and `grad`.
+
+Use it where float64 is missing or slow (TPUs, Apple GPUs, consumer NVIDIA
+GPUs), or where float64 is not enough.
+
+## Installation
+
+```bash
+pip install dwax
+```
+
+## Quick start
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+import quax
+import dwax
+
+x = dwax.DoubleWord.from_numpy(np.linspace(0.5, 2.0, 1000))  # float32 parts
+
+
+@jax.jit
+@quax.quaxify
+def f(x):
+    return jnp.sum(3 * x**3 + x / (x + 1))
+
+
+y = f(x)  # a DoubleWord
+y.to_numpy()  # ~1e-15 relative error, vs ~1e-7 in plain float32
+```
+
+For gradients in double-word precision, put `quaxify` outside `grad`:
+`quax.quaxify(jax.grad(f))(x)`.
+
+## What is supported
+
+Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
+comparisons, `sum` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`), and the
+structural operations (reshape, transpose, broadcast, slicing, `where`,
+`concatenate`). Any other primitive raises rather than silently rounding. See
+[the sharp bits](https://nstarman.github.io/dwax/sharp-bits/) before relying on
+it.
+
+## Citation
+
+If you use `dwax` in your work, please cite the repository.
