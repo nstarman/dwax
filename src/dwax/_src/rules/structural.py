@@ -58,6 +58,17 @@ def _(x: DoubleWord, /, *, new_dtype: Any, **params: Any) -> DoubleWord | Array:
     ):
         # Widening: the sum is (nearly) exact in the wider type.
         return x.hi.astype(new_dtype) + x.lo.astype(new_dtype)
+    if jnp.issubdtype(new_dtype, jnp.integer):
+        # Truncate hi + lo toward zero. If hi is not an integer, |lo| is too
+        # small to cross one, so trunc(hi) is right. If hi is an integer, lo
+        # can push the value just below it (toward zero).
+        whole = jnp.trunc(x.hi)
+        step = jnp.where(
+            (whole == x.hi) & (x.hi > 0) & (x.lo < 0),
+            -1,
+            jnp.where((whole == x.hi) & (x.hi < 0) & (x.lo > 0), 1, 0),
+        ).astype(x.hi.dtype)
+        return lax.convert_element_type(whole + step, new_dtype)
     return lax.convert_element_type(x.hi, new_dtype)
 
 

@@ -22,14 +22,23 @@ register_binary(lax.div_p, ops.div)
 register_binary(add_jaxvals_p, ops.add)
 
 
+def _select_nan(x: DoubleWord, y: DoubleWord, take_x: jnp.ndarray) -> DoubleWord:
+    # NaN in either operand propagates, as for `jnp.maximum`/`jnp.minimum`.
+    nan = jnp.isnan(x.hi) | jnp.isnan(y.hi)
+    nan_val = jnp.asarray(jnp.nan, x.hi.dtype)
+    hi = jnp.where(nan, nan_val, jnp.where(take_x, x.hi, y.hi))
+    lo = jnp.where(nan, jnp.zeros_like(x.lo), jnp.where(take_x, x.lo, y.lo))
+    return DoubleWord(hi, lo)
+
+
 def _max(x: DoubleWord, y: DoubleWord) -> DoubleWord:
     take_x = (x.hi > y.hi) | ((x.hi == y.hi) & (x.lo >= y.lo))
-    return DoubleWord(jnp.where(take_x, x.hi, y.hi), jnp.where(take_x, x.lo, y.lo))
+    return _select_nan(x, y, take_x)
 
 
 def _min(x: DoubleWord, y: DoubleWord) -> DoubleWord:
     take_x = (x.hi < y.hi) | ((x.hi == y.hi) & (x.lo <= y.lo))
-    return DoubleWord(jnp.where(take_x, x.hi, y.hi), jnp.where(take_x, x.lo, y.lo))
+    return _select_nan(x, y, take_x)
 
 
 register_binary(lax.max_p, _max)

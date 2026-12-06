@@ -54,7 +54,7 @@ def f(x):
 
 
 y = f(x)  # a DoubleWord
-y.to_numpy()  # ~1e-15 relative error, vs ~1e-7 in plain float32
+y.to_numpy()  # agrees with float64 to ~1e-15 relative
 ```
 
 For gradients in double-word precision, put `quaxify` outside `grad`:

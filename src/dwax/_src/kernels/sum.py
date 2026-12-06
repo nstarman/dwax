@@ -50,6 +50,8 @@ def _pallas(xh: Array, xl: Array, *, interpret: bool) -> tuple[Array, Array]:
     from jax.experimental import pallas as pl  # noqa: PLC0415
 
     r = xh.shape[0]
+    if 0 in xh.shape:
+        return jnp.zeros((r,), xh.dtype), jnp.zeros((r,), xh.dtype)
     bn = min(BN, -(-xh.shape[1] // LANES) * LANES)
     xh, xl = pad_to(xh, (BR, bn)), pad_to(xl, (BR, bn))
     rp, n_p = xh.shape

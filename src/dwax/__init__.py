@@ -24,8 +24,20 @@ __all__ = (
     "set_kernel_mode",
 )
 
+import os as _os
+import warnings as _warnings
+
 from . import eft
 from ._src import rules as _rules  # noqa: F401  # registers the quax rules
 from ._src.core import DoubleWord
 from ._src.kernels import KernelMode, get_kernel_mode, kernel_mode, set_kernel_mode
 from ._version import version as __version__  # noqa: F401
+
+if "xla_cpu_enable_fast_math=true" in _os.environ.get("XLA_FLAGS", "").lower():
+    _warnings.warn(
+        "XLA_FLAGS enables xla_cpu_enable_fast_math, which lets XLA reassociate "
+        "floating-point arithmetic. That breaks the error-free transformations "
+        "dwax relies on: results will be no better than the component dtype.",
+        RuntimeWarning,
+        stacklevel=2,
+    )

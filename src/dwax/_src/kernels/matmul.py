@@ -65,6 +65,8 @@ def _pallas(
     from jax.experimental import pallas as pl  # noqa: PLC0415
 
     m, n = ah.shape[0], bh.shape[1]
+    if 0 in (m, n, ah.shape[1]):
+        return jnp.zeros((m, n), ah.dtype), jnp.zeros((m, n), ah.dtype)
     bm, bn, bk = min(BM, _ceil8(m)), min(BN, _ceil8(n)), min(BK, _ceil8(ah.shape[1]))
     ah, al = pad_to(ah, (bm, bk)), pad_to(al, (bm, bk))
     bh, bl = pad_to(bh, (bk, bn)), pad_to(bl, (bk, bn))
@@ -94,7 +96,7 @@ def _pallas(
 
 
 def _ceil8(n: int) -> int:
-    return -(-n // 8) * 8
+    return max(8, -(-n // 8) * 8)
 
 
 def _reference(ah: Array, al: Array, bh: Array, bl: Array) -> tuple[Array, Array]:
@@ -158,8 +160,9 @@ def _bwd(res: Any, g: tuple[Array, Array]) -> tuple[Array, Array, Array, Array]:
     # vanishes), and `hi` and `lo` of an input are interchangeable. This is a
     # component-precision gradient; use `quaxify(grad(f))` for a double-word one.
     a, b = res
-    ga = g[0] @ b.T
-    gb = a.T @ g[0]
+    hp = jax.lax.Precision.HIGHEST  # default is one bf16 pass on TPU
+    ga = jnp.matmul(g[0], b.T, precision=hp)
+    gb = jnp.matmul(a.T, g[0], precision=hp)
     return ga, ga, gb, gb
 
 

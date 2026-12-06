@@ -2,7 +2,7 @@
 """Error-free transformations on floating-point arrays.
 
 These are the building blocks of float-float arithmetic. Each returns a pair
-``(r, e)`` where ``r`` is the rounded float32 result and ``e`` is the exact
+``(r, e)`` where ``r`` is the rounded result and ``e`` is the exact
 rounding error, so that ``r + e`` equals the true result exactly.
 
 They work for any IEEE binary float dtype (bfloat16, float16, float32,

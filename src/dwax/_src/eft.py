@@ -89,20 +89,38 @@ def split(a: Array, /) -> tuple[Array, Array]:
     """Split `a` into ``(hi, lo)`` with ``a == hi + lo`` and half-width halves.
 
     Veltkamp's splitting, which lets `two_prod` form exact partial products
-    without an FMA. Works for any IEEE float dtype; overflows if
-    ``|a| > finfo(dtype).max / splitter(dtype)``.
+    without an FMA. Works for any IEEE float dtype. Inputs large enough that
+    ``splitter * a`` would overflow are scaled down by a power of two first and
+    scaled back after, which is exact (as in the QD library).
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import split
+    >>> hi, lo = split(jnp.float32(3e38))  # would overflow without scaling
+    >>> float(hi) + float(lo) == float(jnp.float32(3e38))
+    True
+
     """
-    t = rounded(jnp.asarray(splitter(a.dtype), a.dtype) * a)
-    hi = t - (t - a)
-    return hi, a - hi
+    c = splitter(a.dtype)
+    half = (jnp.finfo(a.dtype).nmant + 2) // 2
+    big = jnp.abs(a) > jnp.finfo(a.dtype).max / (2 * c)
+    down = jnp.asarray(2.0 ** -(half + 1), a.dtype)
+    up = jnp.asarray(2.0 ** (half + 1), a.dtype)
+    a_s = jnp.where(big, a * down, a)
+    t = rounded(jnp.asarray(c, a.dtype) * a_s)
+    hi = t - (t - a_s)
+    lo = a_s - hi
+    return jnp.where(big, hi * up, hi), jnp.where(big, lo * up, lo)
 
 
 def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p = fl(a * b)`` and ``p + e == a * b`` exactly.
 
     Dekker's TwoProduct, which needs no FMA: 17 flops. Exact unless the
-    error term underflows, which for narrow formats such as float16 happens
-    already for moderately small inputs.
+    product overflows (then ``e`` is not finite) or the error term underflows,
+    which for narrow formats such as float16 happens already for moderately
+    small inputs.
 
     Examples
     --------

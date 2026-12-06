@@ -25,7 +25,9 @@ _mode: KernelMode = "auto"
 def set_kernel_mode(mode: KernelMode, /) -> None:
     """Set how `dwax` chooses kernels.
 
-    - ``"auto"`` (default): Pallas kernels on TPU and GPU, reference elsewhere.
+    - ``"auto"`` (default): the reference implementation everywhere, for now.
+      The Pallas kernels are verified only in interpret mode and are not yet
+      tuned for TPU or GPU, so they are opt-in until they are.
     - ``"reference"``: always the `jax.numpy` implementation.
     - ``"pallas"``: always Pallas; on CPU through Pallas's interpreter (slow,
       for testing).
@@ -58,7 +60,7 @@ def kernel_mode(mode: KernelMode, /) -> Iterator[None]:
 
 def resolve_impl() -> Impl:
     """Turn the current mode and default backend into an implementation."""
-    on_accel = jax.default_backend() in _ACCELERATORS
-    if _mode == "reference" or (_mode == "auto" and not on_accel):
+    if _mode in ("reference", "auto"):
         return "reference"
+    on_accel = jax.default_backend() in _ACCELERATORS
     return "pallas" if on_accel else "pallas_interpret"

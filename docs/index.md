@@ -1,15 +1,15 @@
 # dwax
 
-`dwax` is compensated **double-word** arithmetic for [JAX](https://docs.jax.dev).
-Each number is an unevaluated sum `hi + lo` of two floats of one dtype, the
-*component dtype*, and error-free transformations keep the pair accurate to
-about twice the precision of one component:
+`dwax` is compensated **double-word** arithmetic for
+[JAX](https://docs.jax.dev). Each number is an unevaluated sum `hi + lo` of two
+floats of one dtype, the _component dtype_, and error-free transformations keep
+the pair accurate to about twice the precision of one component:
 
-| Components | Significand | Decimal digits |
-|---|---|---|
-| float32 + float32 | ~48 bits | ~14 |
-| float64 + float64 ("double-double") | ~106 bits | ~32 |
-| float16 + float16 | ~22 bits | ~6 (narrow range; see [sharp bits](sharp-bits.md)) |
+| Components                          | Significand | Decimal digits                                     |
+| ----------------------------------- | ----------- | -------------------------------------------------- |
+| float32 + float32                   | ~48 bits    | ~14                                                |
+| float64 + float64 ("double-double") | ~106 bits   | ~32                                                |
+| float16 + float16                   | ~22 bits    | ~6 (narrow range; see [sharp bits](sharp-bits.md)) |
 
 It is built on [`quax`](https://github.com/nstarman/quax), so the JAX code you
 already have (`jnp.sum`, `x @ y`, `jnp.where`, a solver you did not write) runs
@@ -70,16 +70,18 @@ x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 10, dtype=np.longdouble), jnp.fl
 
 ## What is supported
 
-| Kind | Operations |
-|---|---|
-| Arithmetic | `+`, `-`, `*`, `/`, `sqrt`, integer powers, `abs`, `sign`, `maximum`, `minimum` |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact) |
-| Reductions | `sum` (pairwise), `mean`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
-| Structure | reshape, transpose, broadcast, slicing, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `squeeze`, `flip`, `astype` |
-| Transforms | `jit`, `vmap`, `grad` (with `quaxify` outside), `scan` and other control flow |
+| Kind        | Operations                                                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                      |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                             |
+| Reductions  | `sum` (pairwise), `mean`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                         |
+| Structure   | reshape, transpose, broadcast, slicing, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `squeeze`, `flip`, `astype` |
+| Transforms  | `jit`, `vmap`, `grad` (with `quaxify` outside), `jvp`, `scan`, `cond`, `while_loop`                                                  |
 
-Transcendental functions (`exp`, `log`, `sin`, ...) are not implemented yet.
-Each needs its own double-word algorithm.
+Not yet supported: transcendental functions (`exp`, `log`, `sin`, ...; each
+needs its own double-word algorithm), `square` (so `jnp.var`/`std`),
+`reduce_max`/`argmax`, `cumsum`, indexing with arrays (gather/scatter), `pad`,
+`stack`, `jax.checkpoint`, `jacfwd`/`hessian`.
 
 ## Next
 

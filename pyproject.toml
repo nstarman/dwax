@@ -20,11 +20,10 @@ classifiers = [
   "Typing :: Typed",
 ]
 dependencies = [
-  "equinox>=0.13.2",
+  "equinox>=0.13.3",
   "jax>=0.7.2",
   "jaxtyping>=0.3.3",
-  'plum-dispatch>=2.5.7; python_version < "3.14"',
-  'plum-dispatch>=2.9.0; python_version >= "3.14"',
+  "plum-dispatch>=2.10",
   "quax>=0.4.6",
 ]
 description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"

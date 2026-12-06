@@ -4,8 +4,8 @@
 
 Error-free transformations need each product rounded to the component dtype
 before it is added or subtracted. XLA:CPU emits its fused kernels with LLVM's
-`contract` flag, so inside one `jax.jit` a rounded product that feeds an add
-can become a fused multiply-add. On x86, `jax.jit(lambda a, b, c: a * b + c)`
+`contract` flag, so inside one `jax.jit` a rounded product that feeds an add can
+become a fused multiply-add. On x86, `jax.jit(lambda a, b, c: a * b + c)`
 disagrees with the unfused result in about 20% of elements, and an early
 prototype of this library lost seven digits on `x * x` under `jit` but not
 eagerly.
@@ -20,11 +20,11 @@ def rounded(x):
     return jnp.where(jnp.isnan(x), jnp.asarray(jnp.nan, x.dtype), x)
 ```
 
-This works today on XLA:CPU, but it is a workaround, not a guarantee. The
-test suite checks TwoSum and TwoProduct for exactness under `jit` on every
-component dtype; run it on each new backend (GPU, TPU, Metal) before trusting
-results there. A real fix would be an XLA option to disable contraction, or a
-`lax.fma` primitive, which would also make TwoProduct a single instruction.
+This works today on XLA:CPU, but it is a workaround, not a guarantee. The test
+suite checks TwoSum and TwoProduct for exactness under `jit` on every component
+dtype; run it on each new backend (GPU, TPU, Metal) before trusting results
+there. A real fix would be an XLA option to disable contraction, or a `lax.fma`
+primitive, which would also make TwoProduct a single instruction.
 
 ## A `DoubleWord` reports its component dtype
 
@@ -36,8 +36,8 @@ explicitly.
 ## Python constants are rounded first
 
 In `x * 0.1`, JAX turns `0.1` into a component-dtype array before `dwax` sees
-it, so the constant carries only component precision. For exact constants,
-build them as a `DoubleWord`: `x * DoubleWord.from_numpy(0.1)`.
+it, so the constant carries only component precision. For exact constants, build
+them as a `DoubleWord`: `x * DoubleWord.from_numpy(0.1)`.
 
 ## Mixing with wider arrays follows JAX's promotion
 
@@ -48,14 +48,16 @@ promote float32: the `DoubleWord` is widened to a plain float64 array
 
 ## Range is the component dtype's
 
-Double-word extends precision, not range. The exponent is the component
-dtype's, so float32 pairs overflow past ~3e38, and `lo` underflows long before
-`hi` does. GPUs and TPUs that flush subnormals to zero lose `lo` sooner still.
+Double-word extends precision, not range. The exponent is the component dtype's,
+so float32 pairs overflow past ~3e38, and `lo` underflows long before `hi` does:
+below about 1e-31 for float32 pairs, `lo` is lost and precision falls back to
+float32. XLA flushes subnormals to zero on CPU as well as on GPU and TPU, so
+there is no gradual underflow to soften this.
 
 This is why float16 pairs are rarely useful. Float16's normal range starts at
-6e-5, so the error term of a product underflows once the operands are much
-below 1: TwoProduct on float16 values near 0.01 is no longer exact. Float16
-pairs only help for well-scaled data on hardware with no float32.
+6e-5, so the error term of a product underflows once the operands are much below
+1: TwoProduct on float16 values near 0.01 is no longer exact. Float16 pairs only
+help for well-scaled data on hardware with no float32.
 
 ## Every function needs an algorithm
 
@@ -65,11 +67,22 @@ polynomial or Newton step, as in the QD library).
 
 ## Cost
 
-A double-word operation is roughly 10 to 20 component operations. Measured on
-XLA:CPU with float32 components: an elementwise multiply took ~4× as long as
-float32 and ~2× as long as native float64. The point is hardware where float64
-is missing or slow, or precision past float64.
+A double-word operation is roughly 10 to 40 component operations. Measured on
+XLA:CPU with float32 components, against native float64: an elementwise multiply
+was 2 to 3.5× slower, a division about 9×, and a large sum about 24× (the
+pairwise tree is not fused into one loop). On a CPU with native float64, float32
+pairs are therefore a test bed; the point is hardware where float64 is missing
+or slow, or precision past float64.
 
-`dot_general` currently materialises the full broadcast product, which is
-O(M·N·K) memory. A blocked version (for example a Pallas kernel) is future
-work.
+## Kernels are opt-in
+
+`dwax.set_kernel_mode("pallas")` routes `dot_general` and `sum` through Pallas
+kernels. They are tested on CPU through Pallas's interpreter only, and are not
+yet tuned (or confirmed to compile) for TPU and GPU, so the default `"auto"`
+mode uses the reference implementation everywhere for now.
+
+## Fast math breaks everything
+
+`XLA_FLAGS=--xla_cpu_enable_fast_math=true` lets XLA reassociate floating-point
+arithmetic, which silently destroys every error-free transformation. `dwax`
+warns at import if it sees the flag.

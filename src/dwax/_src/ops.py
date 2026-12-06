@@ -5,7 +5,12 @@ Addition and multiplication are the "accurate" algorithms of Joldes, Muller
 and Popescu, "Tight and rigorous error bounds for basic building blocks of
 double-word arithmetic", ACM TOMS 44(2), 2017. With unit roundoff ``u`` of the
 component dtype (``2**-24`` for float32) their relative errors are bounded by
-about ``3u**2`` (add) and ``5u**2`` (multiply, no-FMA variant).
+about ``3u**2`` (add) and ``7u**2`` (multiply, no-FMA variant DWTimesDW1).
+
+Special values follow IEEE semantics on ``hi``: whenever the plain
+component-precision result is not finite (inf, overflow, NaN), it is returned
+as ``(result, 0)`` instead of the NaN the error-free transformations would
+produce. Exact zeros keep the sign IEEE gives them.
 """
 
 __all__ = (
@@ -20,8 +25,10 @@ __all__ = (
     "sub",
 )
 
+import math
 from collections.abc import Sequence
 
+import jax
 import jax.numpy as jnp
 
 from .core import DoubleWord
@@ -30,6 +37,21 @@ from .eft import fast_two_sum, two_prod, two_sum
 
 def _renorm(s: jnp.ndarray, e: jnp.ndarray) -> DoubleWord:
     return DoubleWord(*fast_two_sum(s, e))
+
+
+def _fixup(out: DoubleWord, naive: jnp.ndarray) -> DoubleWord:
+    """Fall back to the plain result where it is not finite, or is a zero.
+
+    `naive` is the operation done once in component precision. Where it is
+    inf or NaN the double-word algorithm would give NaN, so use it as is. Where
+    the double-word result is exactly zero, use `naive`'s signed zero.
+    """
+    finite = jnp.isfinite(naive)
+    zero = (out.hi == 0) & (naive == 0)
+    keep = finite & ~zero
+    return DoubleWord(
+        jnp.where(keep, out.hi, naive), jnp.where(keep, out.lo, jnp.zeros_like(naive))
+    )
 
 
 def neg(x: DoubleWord) -> DoubleWord:
@@ -44,7 +66,7 @@ def add(x: DoubleWord, y: DoubleWord) -> DoubleWord:
     e = e + t
     s, e = fast_two_sum(s, e)
     e = e + f
-    return _renorm(s, e)
+    return _fixup(_renorm(s, e), x.hi + y.hi)
 
 
 def sub(x: DoubleWord, y: DoubleWord) -> DoubleWord:
@@ -53,10 +75,10 @@ def sub(x: DoubleWord, y: DoubleWord) -> DoubleWord:
 
 
 def mul(x: DoubleWord, y: DoubleWord) -> DoubleWord:
-    """``x * y``: DWTimesDW without FMA, relative error <= ~5u^2."""
+    """``x * y``: DWTimesDW1 (no FMA), relative error <= 7u^2."""
     p, e = two_prod(x.hi, y.hi)
     e = e + (x.hi * y.lo + x.lo * y.hi)
-    return _renorm(p, e)
+    return _fixup(_renorm(p, e), p)
 
 
 def div(x: DoubleWord, y: DoubleWord) -> DoubleWord:
@@ -67,7 +89,7 @@ def div(x: DoubleWord, y: DoubleWord) -> DoubleWord:
     r = sub(r, mul(DoubleWord(q2), y))
     q3 = r.hi / y.hi
     s, e = fast_two_sum(q1, q2)
-    return add(DoubleWord(s, e), DoubleWord(q3))
+    return _fixup(add(DoubleWord(s, e), DoubleWord(q3)), q1)
 
 
 def sqrt(x: DoubleWord) -> DoubleWord:
@@ -75,7 +97,7 @@ def sqrt(x: DoubleWord) -> DoubleWord:
     q = jnp.sqrt(x.hi)
     r = sub(x, DoubleWord(*two_prod(q, q)))
     corr = jnp.where(q == 0, jnp.zeros_like(q), r.hi / (q + q))
-    return _renorm(q, corr)
+    return _fixup(_renorm(q, corr), q)
 
 
 def integer_pow(x: DoubleWord, n: int) -> DoubleWord:
@@ -111,22 +133,12 @@ def pairwise_sum(x: DoubleWord, axis: int) -> DoubleWord:
     return DoubleWord(hi[0], lo[0])
 
 
-def _arrange(  # noqa: PLR0913
-    a: jnp.ndarray,
-    batch: Sequence[int],
-    free: Sequence[int],
-    contract: Sequence[int],
-    n_other_free: int,
-    *,
-    left: bool,
-) -> jnp.ndarray:
-    """Transpose to (batch, free, contract) and add size-1 axes to broadcast."""
-    a = jnp.transpose(a, [*batch, *free, *contract])
-    nb, nf = len(batch), len(free)
-    shape = list(a.shape)
-    ones = [1] * n_other_free
-    mid = shape[nb : nb + nf] + ones if left else ones + shape[nb : nb + nf]
-    return a.reshape(shape[:nb] + mid + shape[nb + nf :])
+def _block_size(n_out: int, k: int, budget: int = 1 << 22) -> int:
+    """Largest power of two <= k keeping the (n_out, kb) product under budget."""
+    kb = 1
+    while kb * 2 <= k and n_out * kb * 2 <= budget:
+        kb *= 2
+    return kb
 
 
 def dot_general(
@@ -136,26 +148,55 @@ def dot_general(
         tuple[Sequence[int], Sequence[int]], tuple[Sequence[int], Sequence[int]]
     ],
 ) -> DoubleWord:
-    """`jax.lax.dot_general` with exact products and a compensated sum.
+    """`jax.lax.dot_general` with exact products and compensated sums.
 
     Output layout matches `jax.lax.dot_general`: batch, lhs free, rhs free.
-    This materialises the full broadcast product, O(batch * M * N * K)
-    memory; a blocked kernel is future work.
+    The contraction is processed in blocks of ``kb`` (a power of two chosen so
+    the ``(..., kb)`` block of exact products stays small): a pairwise sum
+    inside each block, and a double-word running sum across blocks. Memory is
+    O(batch * M * N * kb), and the error bound grows like
+    ``(log2(kb) + K / kb) * u**2``.
     """
     (lc, rc), (lb, rb) = dimension_numbers
     lfree = [d for d in range(lhs.ndim) if d not in lc and d not in lb]
     rfree = [d for d in range(rhs.ndim) if d not in rc and d not in rb]
+    batch = [lhs.shape[d] for d in lb]
+    m = [lhs.shape[d] for d in lfree]
+    n = [rhs.shape[d] for d in rfree]
+    k = math.prod(lhs.shape[d] for d in lc)
+    out_shape = (*batch, *m, *n)
+    dtype = lhs.hi.dtype
 
-    def arrange_l(a: jnp.ndarray) -> jnp.ndarray:
-        return _arrange(a, lb, lfree, lc, len(rfree), left=True)
+    def canon_l(a: jnp.ndarray) -> jnp.ndarray:  # (batch, m, 1.., k)
+        a = jnp.transpose(a, [*lb, *lfree, *lc])
+        return a.reshape(*batch, *m, *([1] * len(n)), k)
 
-    def arrange_r(a: jnp.ndarray) -> jnp.ndarray:
-        return _arrange(a, rb, rfree, rc, len(lfree), left=False)
+    def canon_r(a: jnp.ndarray) -> jnp.ndarray:  # (batch, 1.., n, k)
+        a = jnp.transpose(a, [*rb, *rfree, *rc])
+        return a.reshape(*batch, *([1] * len(m)), *n, k)
 
-    prod = mul(
-        DoubleWord(arrange_l(lhs.hi), arrange_l(lhs.lo)),
-        DoubleWord(arrange_r(rhs.hi), arrange_r(rhs.lo)),
-    )
-    flat = (*prod.hi.shape[: prod.ndim - len(lc)], -1)
-    prod = DoubleWord(prod.hi.reshape(flat), prod.lo.reshape(flat))
-    return pairwise_sum(prod, prod.ndim - 1)
+    lh, ll = canon_l(lhs.hi), canon_l(lhs.lo)
+    rh, rl = canon_r(rhs.hi), canon_r(rhs.lo)
+    if k == 0 or math.prod(out_shape) == 0:
+        return DoubleWord(jnp.zeros(out_shape, dtype))
+
+    kb = _block_size(math.prod(out_shape), k)
+    nblocks = -(-k // kb)
+    pad = nblocks * kb - k
+    if pad:  # zeros are exact
+        widths = [(0, 0)] * (lh.ndim - 1) + [(0, pad)]
+        lh, ll = jnp.pad(lh, widths), jnp.pad(ll, widths)
+        widths = [(0, 0)] * (rh.ndim - 1) + [(0, pad)]
+        rh, rl = jnp.pad(rh, widths), jnp.pad(rl, widths)
+
+    def block(i: jnp.ndarray, acc: DoubleWord) -> DoubleWord:
+        def take(a: jnp.ndarray) -> jnp.ndarray:
+            return jax.lax.dynamic_slice_in_dim(a, i * kb, kb, axis=-1)
+
+        prod = mul(DoubleWord(take(lh), take(ll)), DoubleWord(take(rh), take(rl)))
+        return add(acc, pairwise_sum(prod, prod.ndim - 1))
+
+    zero = DoubleWord(jnp.zeros(out_shape, dtype))
+    if nblocks == 1:
+        return block(jnp.asarray(0), zero)
+    return jax.lax.fori_loop(0, nblocks, block, zero)
