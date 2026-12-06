@@ -747,10 +747,10 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "equinox", specifier = ">=0.13.3" },
-    { name = "jax", specifier = ">=0.7.2" },
+    { name = "jax", specifier = ">=0.10.2" },
     { name = "jaxtyping", specifier = ">=0.3.3" },
     { name = "plum-dispatch", specifier = ">=2.10" },
-    { name = "quax", specifier = ">=0.4.6" },
+    { name = "quax", git = "https://github.com/nstarman/quax?branch=main" },
 ]
 
 [package.metadata.requires-dev]
@@ -2415,8 +2415,8 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.4.6"
-source = { registry = "https://pypi.org/simple" }
+version = "0.4.1.dev78"
+source = { git = "https://github.com/nstarman/quax?branch=main#3040cbadec88c133c3811fe2f00757169a61379c" }
 dependencies = [
     { name = "equinox" },
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
@@ -2424,10 +2424,6 @@ dependencies = [
     { name = "jaxtyping" },
     { name = "packaging" },
     { name = "plum-dispatch" },
-]
-sdist = { url = "https://files.pythonhosted.org/packages/7e/ca/22d024bf70badc86c9c31f37f7f5bd4afb97ff4bc82cb95c802676c4915f/quax-0.4.6.tar.gz", hash = "sha256:994f0a8ae909c33c729adca07921b78314b5fd9d71aa9b4f135e9e409a192bae", size = 216040, upload-time = "2026-10-20T01:06:18.985Z" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/21/09/dede1ec41c0f89fd128c65e7690a9e6112e63166c424287600e8a54a45bd/quax-0.4.6-py3-none-any.whl", hash = "sha256:123dffe5fb5fe6784d9e75879da7409b8b73d691babb094c43f5945d57c830e1", size = 61767, upload-time = "2026-10-20T01:06:17.207Z" },
 ]
 
 [[package]]

@@ -21,10 +21,10 @@ classifiers = [
 ]
 dependencies = [
   "equinox>=0.13.3",
-  "jax>=0.7.2",
+  "jax>=0.10.2",         # jax.experimental.hijax, as quax.experimental.hijax needs
   "jaxtyping>=0.3.3",
   "plum-dispatch>=2.10",
-  "quax>=0.4.6",
+  "quax",                # needs quax.experimental.hijax (unreleased); see [tool.uv.sources]
 ]
 description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"
 dynamic = ["version"]
@@ -90,6 +90,12 @@ test = [
 ]
 
 
+[tool.uv.sources]
+# `quax.experimental.hijax` is on quax's main branch but not yet released.
+# Drop this (and raise the floor above) once it is on PyPI.
+quax = { git = "https://github.com/nstarman/quax", branch = "main" }
+
+
 [tool.hatch]
 build.hooks.vcs.version-file = "src/dwax/_version.py"
 version.source               = "vcs"
@@ -113,6 +119,7 @@ run.source           = ["dwax"]
 
 [tool.mypy]
 disallow_incomplete_defs = false
+disallow_subclassing_any = false # quax.experimental.hijax is untyped
 disallow_untyped_calls = false # jax.numpy.finfo, Primitive.bind
 disallow_untyped_defs = false
 enable_error_code = [
@@ -146,18 +153,20 @@ reportUnnecessaryTypeIgnoreComment = "error"
 [tool.pylint]
 ignore-paths = [".*/_version.py"]
 messages_control.disable = [
-  "C0415",                    # Import outside toplevel -- handled by ruff
+  "C0415",                      # Import outside toplevel -- handled by ruff
+  "cyclic-import",              # hitype <-> prims, broken by a function-level import
   "design",
   "fixme",
-  "function-redefined",       # plum multiple dispatch
-  "invalid-name",             # math-style names (hi, lo, x, y)
+  "function-redefined",         # plum multiple dispatch
+  "invalid-name",               # math-style names (hi, lo, x, y)
   "line-too-long",
+  "missing-function-docstring", # handled by ruff (hijax rule overrides exempt)
   "missing-module-docstring",
   "redefined-builtin",
-  "unused-argument",          # handled by ruff
-  "useless-import-alias",     # handled by ruff
+  "unused-argument",            # handled by ruff
+  "useless-import-alias",       # handled by ruff
   "wrong-import-position",
-  "R0801",                    # Similar lines
+  "R0801",                      # Similar lines
 ]
 py-version = "3.11"
 reports.output-format = "colorized"
@@ -181,7 +190,10 @@ xfail_strict = true
 
 
 [tool.pytest_env]
-JAX_CHECK_TRACER_LEAKS = 1
+# Off, unlike quax/quaxed: on JAX 0.10.2 the checker reports a leak for *any*
+# jitted hijax primitive (quax's own hijax Unitful example included), so it
+# cannot tell a real leak from that. Turn back on once JAX fixes it.
+JAX_CHECK_TRACER_LEAKS = 0
 
 
 [tool.ruff]
@@ -213,6 +225,7 @@ extra-standard-library = ["typing_extensions"]
 "__init__.py" = ["F403"]
 "docs/**" = ["INP001"]
 "noxfile.py" = ["T20"]
+"src/dwax/_src/prims.py" = ["ARG002"] # hijax rule signatures are fixed
 "tests/**" = [
   "ANN",
   "ARG005",

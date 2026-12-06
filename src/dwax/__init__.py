@@ -17,6 +17,7 @@ True
 
 __all__ = (
     "DoubleWord",
+    "MAPPED",
     "KernelMode",
     "eft",
     "get_kernel_mode",
@@ -30,8 +31,17 @@ import warnings as _warnings
 from . import eft
 from ._src import rules as _rules  # noqa: F401  # registers the quax rules
 from ._src.core import DoubleWord
+from ._src.hitype import DWSpec as _DWSpec
 from ._src.kernels import KernelMode, get_kernel_mode, kernel_mode, set_kernel_mode
 from ._version import version as __version__  # noqa: F401
+
+MAPPED = _DWSpec()
+"""`jax.vmap` axis spec for a `DoubleWord` mapped along its leading axis.
+
+`vmap` *outside* `quax.quaxify` sees the double-word type itself, which must be
+told how it is mapped: pass ``in_axes=dwax.MAPPED`` (and ``out_axes``). Inside
+`quax.quaxify`, ordinary integer axes work.
+"""
 
 if "xla_cpu_enable_fast_math=true" in _os.environ.get("XLA_FLAGS", "").lower():
     _warnings.warn(

@@ -1,19 +1,20 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""The `DoubleWord` array type."""
+"""The user-facing `DoubleWord` array."""
 
 __all__ = ("DoubleWord",)
 
 from typing import Any
 
-import jax
-import jax.core
 import jax.numpy as jnp
 import numpy as np
-import quax
 from jaxtyping import Array, ArrayLike
+from quax.experimental.hijax import HiValue
+
+from .hitype import DW
+from .prims import pack, unpack
 
 
-class DoubleWord(quax.ArrayValue):
+class DoubleWord(HiValue):
     """An array of double-word numbers ``hi + lo``.
 
     Both components share one floating dtype, the *component dtype*, and the
@@ -22,19 +23,20 @@ class DoubleWord(quax.ArrayValue):
     exponent range is the component dtype's: this extends precision, not
     range.
 
-    To JAX, a `DoubleWord` looks like an array of its component dtype and
-    shape, so `quax.quaxify`-ed JAX code runs on it unchanged.
+    To JAX code, a `DoubleWord` looks like an array of its component dtype and
+    shape, so `quax.quaxify`-ed JAX code runs on it unchanged. Underneath, it
+    holds one hijax value whose type, ``dw32[...]`` or ``dw64[...]``, shows up
+    in jaxprs, and whose tangents and cotangents are double-word numbers too.
 
-    `materialise` deliberately raises: any primitive without a `dwax` rule
-    would otherwise silently round to the component dtype. Leave the type on
-    purpose with `to_hi` or `to_numpy`.
+    A primitive without a `dwax` rule raises rather than silently rounding to
+    the component dtype. Leave the type on purpose with `to_hi` or `to_numpy`.
 
     Parameters
     ----------
     hi, lo
-        The leading and trailing components. They are broadcast together and
-        cast to a common floating dtype. Pass `lo` only for an already
-        normalised pair; use `from_parts` otherwise.
+        The leading and trailing components, cast to a common floating dtype
+        (integers become float32). Pass `lo` only for an already normalised
+        pair; use `from_parts` otherwise.
 
     Examples
     --------
@@ -48,17 +50,20 @@ class DoubleWord(quax.ArrayValue):
 
     """
 
-    hi: Array
-    lo: Array
+    leaf: Any
 
-    def __init__(  # pylint: disable=super-init-not-called  # eqx.Module
-        self, hi: ArrayLike, lo: ArrayLike | None = None
+    def __init__(  # pylint: disable=super-init-not-called
+        self, hi: Any, lo: ArrayLike | None = None
     ) -> None:
+        if lo is None and isinstance(hi, DW):  # already a hijax value (or tracer)
+            self.leaf = hi
+            return
         hi = jnp.asarray(hi)
         if not jnp.issubdtype(hi.dtype, jnp.floating):
             hi = hi.astype(jnp.float32)
         lo = jnp.zeros_like(hi) if lo is None else jnp.asarray(lo, hi.dtype)
-        self.hi, self.lo = jnp.broadcast_arrays(hi, lo)
+        hi, lo = jnp.broadcast_arrays(hi, lo)
+        self.leaf = pack(hi, lo, normalize=False)
 
     # ------------------------------------------------------------------
     # Construction
@@ -66,10 +71,12 @@ class DoubleWord(quax.ArrayValue):
     @classmethod
     def from_parts(cls, hi: ArrayLike, lo: ArrayLike) -> "DoubleWord":
         """Build from any two components, normalising them first."""
-        from .eft import two_sum  # noqa: PLC0415
-
-        out = cls(hi, lo)
-        return cls(*two_sum(out.hi, out.lo))
+        hi = jnp.asarray(hi)
+        if not jnp.issubdtype(hi.dtype, jnp.floating):
+            hi = hi.astype(jnp.float32)
+        lo = jnp.asarray(lo, hi.dtype)
+        hi, lo = jnp.broadcast_arrays(hi, lo)
+        return cls(pack(hi, lo, normalize=True))
 
     @classmethod
     def from_numpy(cls, x: Any, dtype: Any = jnp.float32) -> "DoubleWord":
@@ -88,11 +95,17 @@ class DoubleWord(quax.ArrayValue):
         return cls(jnp.asarray(hi), jnp.asarray(lo))
 
     # ------------------------------------------------------------------
-    # quax.ArrayValue API
+    # Components
 
-    def aval(self) -> jax.core.ShapedArray:
-        """Return the abstract value: an array of the component dtype."""
-        return jax.core.ShapedArray(jnp.shape(self.hi), self.hi.dtype)
+    @property
+    def hi(self) -> Array:
+        """The leading component."""
+        return unpack(self.leaf)[0]
+
+    @property
+    def lo(self) -> Array:
+        """The trailing component."""
+        return unpack(self.leaf)[1]
 
     def materialise(self) -> Array:
         """Refuse to round silently; see the class docstring."""
@@ -116,29 +129,7 @@ class DoubleWord(quax.ArrayValue):
         By default the sum is formed in ``np.longdouble`` for float64
         components and in ``np.float64`` otherwise.
         """
+        hi, lo = unpack(self.leaf)
         if dtype is None:
-            dtype = np.longdouble if self.hi.dtype == jnp.float64 else np.float64
-        hi = np.asarray(self.hi).astype(dtype)
-        lo = np.asarray(self.lo).astype(dtype)
-        return hi + lo
-
-
-def lift(x: "ArrayLike | DoubleWord", dtype: Any) -> DoubleWord:
-    """Convert an operand to a `DoubleWord` of component `dtype`.
-
-    A wider float array is split (keeping its extra bits); anything else is
-    cast and gets ``lo = 0``.
-    """
-    if isinstance(x, DoubleWord):
-        if x.hi.dtype != dtype:
-            msg = f"cannot mix DoubleWord[{x.hi.dtype}] with DoubleWord[{dtype}]"
-            raise TypeError(msg)
-        return x
-    arr = jnp.asarray(x)
-    if jnp.issubdtype(arr.dtype, jnp.floating) and (
-        jnp.finfo(arr.dtype).nmant > jnp.finfo(dtype).nmant
-    ):
-        hi = arr.astype(dtype)
-        lo = (arr - hi.astype(arr.dtype)).astype(dtype)
-        return DoubleWord(hi, lo)
-    return DoubleWord(arr.astype(dtype))
+            dtype = np.longdouble if hi.dtype == jnp.float64 else np.float64
+        return np.asarray(hi).astype(dtype) + np.asarray(lo).astype(dtype)

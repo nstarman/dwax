@@ -8,23 +8,20 @@ with the reference pairwise sum. The error bound grows like
 ``(N / 128 + 7) * u**2``.
 """
 
-__all__ = ("dw_sum", "dw_sum_p")
+__all__ = ("row_sum",)
 
 import functools
+import math
 from typing import Any
 
 import jax
-import jax.core
 import jax.numpy as jnp
-from jax.extend.core import Primitive
-from jax.interpreters import batching, mlir
 from jaxtyping import Array
 
 from dwax._src import ops
-from dwax._src.core import DoubleWord
 
 from ._common import dw_add, pad_to
-from .config import Impl, resolve_impl
+from .config import Impl
 
 LANES = 128
 BR, BN = 8, 8 * LANES
@@ -52,7 +49,7 @@ def _pallas(xh: Array, xl: Array, *, interpret: bool) -> tuple[Array, Array]:
     r = xh.shape[0]
     if 0 in xh.shape:
         return jnp.zeros((r,), xh.dtype), jnp.zeros((r,), xh.dtype)
-    bn = min(BN, -(-xh.shape[1] // LANES) * LANES)
+    bn = min(BN, max(LANES, 1 << (xh.shape[1] - 1).bit_length()))
     xh, xl = pad_to(xh, (BR, bn)), pad_to(xl, (BR, bn))
     rp, n_p = xh.shape
     x_spec = pl.BlockSpec((BR, bn), lambda i, j: (i, j))
@@ -74,61 +71,35 @@ def _pallas(xh: Array, xl: Array, *, interpret: bool) -> tuple[Array, Array]:
         interpret=interpret,
         **kwargs,
     )(xh, xl)
-    lanes = ops.pairwise_sum(DoubleWord(hi[:r], lo[:r]), axis=1)
+    lanes = ops.pairwise_sum(ops.Pair(hi[:r], lo[:r]), axis=1)
     return lanes.hi, lanes.lo
 
 
-def _impl(xh: Array, xl: Array, *, impl: Impl) -> tuple[Array, Array]:
-    if impl == "reference":
-        out = ops.pairwise_sum(DoubleWord(xh, xl), axis=1)
-        return out.hi, out.lo
-    return _pallas(xh, xl, interpret=impl == "pallas_interpret")
+def _pallas_rows(x: ops.Pair, *, interpret: bool) -> ops.Pair:
+    hi, lo = _pallas(x.hi, x.lo, interpret=interpret)
+    return ops.Pair(hi, lo)
 
 
-dw_sum_p = Primitive("dw_sum")
-dw_sum_p.multiple_results = True
-dw_sum_p.def_impl(_impl)
+def row_sum(x: ops.Pair, axes: tuple[int, ...], *, impl: Impl) -> ops.Pair:
+    """Sum a component pair over `axes`, with implementation `impl`."""
+    if impl == "reference" or not axes:
+        for ax in sorted(axes, reverse=True):
+            x = ops.pairwise_sum(x, ax)
+        return x
+    keep = [d for d in range(x.ndim) if d not in axes]
+    out_shape = tuple(x.shape[d] for d in keep)
+    n = math.prod(x.shape[d] for d in axes)
 
+    def flat(a: jax.Array) -> jax.Array:
+        return jnp.transpose(a, [*keep, *axes]).reshape(math.prod(out_shape), n)
 
-def _abstract_eval(xh: Any, xl: Any, *, impl: Impl) -> list[Any]:
-    del xl, impl
-    out = jax.core.ShapedArray(xh.shape[:1], xh.dtype)
-    return [out, out]
-
-
-dw_sum_p.def_abstract_eval(_abstract_eval)
-mlir.register_lowering(dw_sum_p, mlir.lower_fun(_impl, multiple_results=True))
-
-
-def _batch(
-    args: tuple[Array, ...], dims: tuple[int | None, ...], *, impl: Impl
-) -> tuple[list[Array], list[int]]:
-    in_axes = tuple(d if isinstance(d, int) else None for d in dims)
-    outs = jax.vmap(functools.partial(_impl, impl=impl), in_axes=in_axes)(*args)
-    return list(outs), [0, 0]
-
-
-batching.primitive_batchers[dw_sum_p] = _batch
-
-
-@jax.custom_vjp
-def _dw_sum(xh: Array, xl: Array) -> tuple[Array, Array]:
-    hi, lo = dw_sum_p.bind(xh, xl, impl=resolve_impl())
-    return hi, lo
-
-
-def _fwd(xh: Array, xl: Array) -> tuple[Any, Any]:
-    return _dw_sum(xh, xl), xh.shape
-
-
-def _bwd(shape: Any, g: tuple[Array, Array]) -> tuple[Array, Array]:
-    gx = jnp.broadcast_to(g[0][:, None], shape)
-    return gx, gx
-
-
-_dw_sum.defvjp(_fwd, _bwd)
-
-
-def dw_sum(x: DoubleWord) -> DoubleWord:
-    """Sum each row of a 2-D double-word array with the current kernel mode."""
-    return DoubleWord(*_dw_sum(x.hi, x.lo))
+    rows = ops.Pair(flat(x.hi), flat(x.lo))
+    if impl == "pallas_interpret":
+        out = _pallas_rows(rows, interpret=True)
+    else:
+        compiled = functools.partial(_pallas_rows, interpret=False)
+        interpreted = functools.partial(_pallas_rows, interpret=True)
+        out = jax.lax.platform_dependent(
+            rows, tpu=compiled, cuda=compiled, rocm=compiled, default=interpreted
+        )
+    return ops.Pair(out.hi.reshape(out_shape), out.lo.reshape(out_shape))

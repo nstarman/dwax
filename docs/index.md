@@ -11,9 +11,11 @@ the pair accurate to about twice the precision of one component:
 | float64 + float64 ("double-double") | ~106 bits   | ~32                                                |
 | float16 + float16                   | ~22 bits    | ~6 (narrow range; see [sharp bits](sharp-bits.md)) |
 
-It is built on [`quax`](https://github.com/nstarman/quax), so the JAX code you
-already have (`jnp.sum`, `x @ y`, `jnp.where`, a solver you did not write) runs
-on a `DoubleWord` unchanged, under `jit`, `vmap`, `grad` and `scan`.
+It is built on [`quax`](https://github.com/nstarman/quax) and JAX's experimental
+[hijax](https://docs.jax.dev) types, so the JAX code you already have
+(`jnp.sum`, `x @ y`, `jnp.where`, a solver you did not write) runs on a
+`DoubleWord` unchanged, under `jit`, `vmap`, `grad`, `jvp` and `scan`, and the
+double-word type shows up in your jaxprs as `dw32` or `dw64`.
 
 **When to use it.** Where float64 is missing or slow: TPUs, Apple GPUs, consumer
 NVIDIA GPUs (float64 at 1/32 or 1/64 of the float32 rate). Or where float64
@@ -25,6 +27,9 @@ than plain float64, so there they only make sense as a test bed.
 ```bash
 pip install dwax
 ```
+
+`dwax` needs JAX 0.10.2 or newer, and a `quax` with `quax.experimental.hijax`
+(currently its `main` branch).
 
 ## Quick start
 
@@ -54,10 +59,10 @@ Three things to know straight away:
 
 1. **Wrap with `quax.quaxify`.** It is what makes `jnp` code dispatch to the
    double-word rules. Put `jit` outside it.
-2. **Gradients: `quaxify` outside `grad`.** `quax.quaxify(jax.grad(f))(x)`
-   returns a `DoubleWord` gradient in double-word precision. The other order,
-   `jax.grad(quax.quaxify(f))`, differentiates the algorithm and is only
-   component-precision accurate.
+2. **Gradients work in either order.** `quax.quaxify(jax.grad(f))(x)` and
+   `jax.grad(lambda x: quax.quaxify(f)(x).hi)(x)` both return a `DoubleWord`
+   gradient in double-word precision: the derivative rules are written in
+   double-word arithmetic, not derived from the algorithm.
 3. **Unsupported operations raise.** `jnp.exp(x)` is an error, not a silent
    float32 answer. See [what is supported](#what-is-supported).
 
@@ -70,22 +75,26 @@ x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 10, dtype=np.longdouble), jnp.fl
 
 ## What is supported
 
-| Kind        | Operations                                                                                                                           |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------ |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                      |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                             |
-| Reductions  | `sum` (pairwise), `mean`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                         |
-| Structure   | reshape, transpose, broadcast, slicing, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `squeeze`, `flip`, `astype` |
-| Transforms  | `jit`, `vmap`, `grad` (with `quaxify` outside), `jvp`, `scan`, `cond`, `while_loop`                                                  |
+| Kind        | Operations                                                                                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                            |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                             |
+| Reductions  | `sum` (pairwise), `mean`, `var`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                  |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `squeeze`, `flip`, `astype` |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                    |
 
 Not yet supported: transcendental functions (`exp`, `log`, `sin`, ...; each
-needs its own double-word algorithm), `square` (so `jnp.var`/`std`),
-`reduce_max`/`argmax`, `cumsum`, indexing with arrays (gather/scatter), `pad`,
-`stack`, `jax.checkpoint`, `jacfwd`/`hessian`.
+needs its own double-word algorithm), `reduce_max`/`argmax` (so `jnp.max`),
+`cumsum`, indexing with arrays (gather/scatter), `jax.checkpoint`, and
+`jacfwd`/`jacrev`/`hessian`.
+
+`vmap` outside `quaxify` needs to be told how the double-word type is mapped:
+`jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)`.
+Inside `quaxify`, ordinary axes work.
 
 ## Next
 
-- [Design](design.md): why this is a `quax` type rather than a dtype, and the
-  algorithms used.
+- [Design](design.md): why this is a `quax` value around a hijax type rather
+  than a dtype, and the algorithms used.
 - [Sharp bits](sharp-bits.md): XLA's FMA contraction, dtype reporting, range,
-  and cost.
+  cost, and the experimental parts.

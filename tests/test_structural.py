@@ -6,7 +6,7 @@ import quax
 
 from dwax import DoubleWord
 
-from .conftest import random_dw, to_dec
+from .conftest import TOL, max_rel_err, random_dw, to_dec
 
 
 def test_shape_ops_are_exact(dtype):
@@ -57,3 +57,25 @@ def test_astype(dtype):
     assert isinstance(same, DoubleWord)
     as_int = quax.quaxify(lambda x: x.astype(jnp.int32))(x)
     assert np.array_equal(np.asarray(as_int), np.asarray(x.hi).astype(np.int32))
+
+
+def test_stack(dtype):
+    x = random_dw(np.random.default_rng(11), 8, dtype)
+    out = quax.quaxify(lambda x: jnp.stack([x, 2 * x], axis=1))(x)
+    assert isinstance(out, DoubleWord)
+    assert out.shape == (8, 2)
+    d = to_dec(x)
+    ref = [[v, 2 * v] for v in d]
+    assert max_rel_err(out, ref) < TOL[dtype]
+
+
+def test_stop_gradient(dtype):
+    x = random_dw(np.random.default_rng(12), 8, dtype)
+
+    def f(x):
+        return jnp.sum(x * jax.lax.stop_gradient(x))
+
+    g = quax.quaxify(jax.grad(f))(x)
+    assert max_rel_err(g, to_dec(x)) < TOL[dtype]
+    g = jax.grad(lambda x: quax.quaxify(f)(x).hi)(x)
+    assert max_rel_err(g, to_dec(x)) < TOL[dtype]

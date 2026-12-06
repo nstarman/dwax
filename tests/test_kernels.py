@@ -75,13 +75,20 @@ def test_vmap_over_kernel(dtype, mode):
     rng = np.random.default_rng(2)
     a = _rs(random_dw(rng, 3 * 4 * 5, dtype), (3, 4, 5))
     b = _rs(random_dw(rng, 5 * 2, dtype), (5, 2))
-    out = jax.vmap(quax.quaxify(lambda a, b: a @ b), in_axes=(0, None))(a, b)
     ref = np.einsum("bij,jk->bik", to_dec(a), to_dec(b))
+    out = jax.vmap(
+        quax.quaxify(lambda a, b: a @ b),
+        in_axes=(dwax.MAPPED, None),
+        out_axes=dwax.MAPPED,
+        axis_size=3,
+    )(a, b)
+    assert max_rel_err(out, ref) < KTOL[dtype]
+    out = quax.quaxify(jax.vmap(lambda a, b: a @ b, in_axes=(0, None)))(a, b)
     assert max_rel_err(out, ref) < KTOL[dtype]
 
 
 def test_grad_quaxify_outside(dtype, mode):
-    # The recommended order: tangents are DoubleWords, kernel runs forward only.
+    # grad inside quaxify: tangents are DoubleWords.
     rng = np.random.default_rng(3)
     a = _rs(random_dw(rng, 12, dtype), (3, 4))
     b = _rs(random_dw(rng, 8, dtype), (4, 2))
@@ -90,19 +97,19 @@ def test_grad_quaxify_outside(dtype, mode):
     assert max_rel_err(g, ref) < KTOL[dtype]
 
 
-def test_grad_quaxify_inside(mode):
-    # Through the custom VJP: component precision, but it must agree with the
-    # reference implementation's gradient.
+def test_grad_quaxify_inside(dtype, mode):
+    # grad outside quaxify: the kernel's VJP runs in double words too.
     rng = np.random.default_rng(4)
-    a = _rs(random_dw(rng, 12, jnp.float32), (3, 4))
-    b = _rs(random_dw(rng, 8, jnp.float32), (4, 2))
+    a = _rs(random_dw(rng, 12, dtype), (3, 4))
+    b = _rs(random_dw(rng, 8, dtype), (4, 2))
 
-    def loss(a):
+    def loss(a, b):
         return quax.quaxify(lambda a, b: jnp.sum(a @ b))(a, b).hi
 
-    g = jax.grad(loss)(a)
-    expected = np.broadcast_to(np.asarray(b.hi + b.lo).sum(axis=1), (3, 4))
-    np.testing.assert_allclose(np.asarray(g.hi), expected, rtol=1e-6)
+    g = jax.jit(jax.grad(loss))(a, b)
+    assert isinstance(g, DoubleWord)
+    ref = np.broadcast_to(to_dec(b).sum(axis=1), (3, 4))
+    assert max_rel_err(g, ref) < KTOL[dtype]
 
 
 def test_mode_validation():

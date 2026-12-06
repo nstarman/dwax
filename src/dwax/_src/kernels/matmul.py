@@ -12,23 +12,19 @@ Accumulation along K is sequential, so the error bound grows like ``K * u**2``
 reference's pairwise sum.
 """
 
-__all__ = ("dw_matmul", "dw_matmul_p")
+__all__ = ("batched_matmul",)
 
 import functools
 from typing import Any
 
 import jax
-import jax.core
 import jax.numpy as jnp
-from jax.extend.core import Primitive
-from jax.interpreters import batching, mlir
 from jaxtyping import Array
 
 from dwax._src import ops
-from dwax._src.core import DoubleWord
 
 from ._common import dw_add, dw_mul, pad_to
-from .config import Impl, resolve_impl
+from .config import Impl
 
 # Block sizes. TPU wants multiples of (8, 128) for float32; these are a
 # conservative default, to be tuned per backend.
@@ -96,79 +92,29 @@ def _pallas(
 
 
 def _ceil8(n: int) -> int:
-    return max(8, -(-n // 8) * 8)
+    """Next power of two, at least 8 (Pallas-Triton needs power-of-2 blocks)."""
+    return max(8, 1 << max(0, n - 1).bit_length())
 
 
-def _reference(ah: Array, al: Array, bh: Array, bl: Array) -> tuple[Array, Array]:
-    out = ops.dot_general(
-        DoubleWord(ah, al), DoubleWord(bh, bl), (((1,), (0,)), ((), ()))
+def _pallas_batched(a: ops.Pair, b: ops.Pair, *, interpret: bool) -> ops.Pair:
+    hi, lo = jax.vmap(functools.partial(_pallas, interpret=interpret))(
+        a.hi, a.lo, b.hi, b.lo
     )
-    return out.hi, out.lo
+    return ops.Pair(hi, lo)
 
 
-def _impl(
-    ah: Array, al: Array, bh: Array, bl: Array, *, impl: Impl
-) -> tuple[Array, Array]:
+def batched_matmul(a: ops.Pair, b: ops.Pair, *, impl: Impl) -> ops.Pair:
+    """``(B, M, K) @ (B, K, N)`` on component pairs, with implementation `impl`.
+
+    ``"pallas"`` picks, per platform at lowering time, the compiled kernel on
+    TPU and GPU and the interpreted kernel elsewhere.
+    """
     if impl == "reference":
-        return _reference(ah, al, bh, bl)
-    return _pallas(ah, al, bh, bl, interpret=impl == "pallas_interpret")
-
-
-dw_matmul_p = Primitive("dw_matmul")
-dw_matmul_p.multiple_results = True
-dw_matmul_p.def_impl(_impl)
-
-
-def _abstract_eval(ah: Any, al: Any, bh: Any, bl: Any, *, impl: Impl) -> list[Any]:
-    del al, bl, impl
-    out = jax.core.ShapedArray((ah.shape[0], bh.shape[1]), ah.dtype)
-    return [out, out]
-
-
-dw_matmul_p.def_abstract_eval(_abstract_eval)
-mlir.register_lowering(dw_matmul_p, mlir.lower_fun(_impl, multiple_results=True))
-
-
-def _batch(
-    args: tuple[Array, ...], dims: tuple[int | None, ...], *, impl: Impl
-) -> tuple[list[Array], list[int]]:
-    in_axes = tuple(d if isinstance(d, int) else None for d in dims)
-    outs = jax.vmap(functools.partial(_impl, impl=impl), in_axes=in_axes)(*args)
-    return list(outs), [0, 0]
-
-
-batching.primitive_batchers[dw_matmul_p] = _batch
-
-
-# --------------------------------------------------------------------------
-# Public entry point, with a VJP so `grad(quaxify(f))` can see through it.
-
-
-@jax.custom_vjp
-def _dw_matmul(ah: Array, al: Array, bh: Array, bl: Array) -> tuple[Array, Array]:
-    hi, lo = dw_matmul_p.bind(ah, al, bh, bl, impl=resolve_impl())
-    return hi, lo
-
-
-def _fwd(ah: Array, al: Array, bh: Array, bl: Array) -> tuple[Any, Any]:
-    return _dw_matmul(ah, al, bh, bl), (ah + al, bh + bl)
-
-
-def _bwd(res: Any, g: tuple[Array, Array]) -> tuple[Array, Array, Array, Array]:
-    # As for the reference algorithm, the output's `hi` carries the whole
-    # first-order sensitivity (its `lo` is a rounding error, whose derivative
-    # vanishes), and `hi` and `lo` of an input are interchangeable. This is a
-    # component-precision gradient; use `quaxify(grad(f))` for a double-word one.
-    a, b = res
-    hp = jax.lax.Precision.HIGHEST  # default is one bf16 pass on TPU
-    ga = jnp.matmul(g[0], b.T, precision=hp)
-    gb = jnp.matmul(a.T, g[0], precision=hp)
-    return ga, ga, gb, gb
-
-
-_dw_matmul.defvjp(_fwd, _bwd)
-
-
-def dw_matmul(a: DoubleWord, b: DoubleWord) -> DoubleWord:
-    """Multiply 2-D double-word matrices with the current kernel mode."""
-    return DoubleWord(*_dw_matmul(a.hi, a.lo, b.hi, b.lo))
+        return ops.dot_general(a, b, (((2,), (1,)), ((0,), (0,))))
+    if impl == "pallas_interpret":
+        return _pallas_batched(a, b, interpret=True)
+    compiled = functools.partial(_pallas_batched, interpret=False)
+    interpreted = functools.partial(_pallas_batched, interpret=True)
+    return jax.lax.platform_dependent(
+        a, b, tpu=compiled, cuda=compiled, rocm=compiled, default=interpreted
+    )

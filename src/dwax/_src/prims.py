@@ -1,0 +1,589 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+"""Hijax primitives on double-word arrays, and the functions that bind them.
+
+Every operation on a `DW` is a primitive here. Each one says how to compute
+(``expand``, using `dwax._src.ops` on the two component arrays), how to
+differentiate (``jvp``, and ``vjp_fwd``/``vjp_bwd_retval`` for reverse mode,
+both written in double-word arithmetic), and how to batch (``batch``).
+
+There are few kinds of primitive:
+
+- `Pack` / `Unpack`: between a `DW` and its two component arrays.
+- `Elementwise`: the arithmetic (``add``, ``mul``, ``div``, ``sqrt``, ...).
+- `Compare`: the six comparisons, to plain booleans.
+- `Linear`: any `jax.lax` primitive that only moves values around (reshape,
+  transpose, broadcast, slices, select, concatenate, pad, ...). These are
+  linear and act on ``hi`` and ``lo`` independently, so one generic primitive
+  covers them all. Their transposes are derived by running JAX's own transpose
+  of the array operation on a double-word cotangent, through quax.
+- `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
+"""
+
+__all__ = (
+    "compare",
+    "elementwise",
+    "linear",
+    "matmul",
+    "pack",
+    "reduce_sum",
+    "unpack",
+)
+
+from collections.abc import Callable, Sequence
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+from jax.extend.core import Primitive
+from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
+
+from . import ops
+from .eft import two_sum
+from .hitype import DW, DWSpec, DWTy
+
+# ---------------------------------------------------------------------------
+# Helpers
+
+
+def _ty(x: Any) -> Any:
+    return jax.typeof(x)
+
+
+def _is_dw_ty(aval: Any) -> bool:
+    return isinstance(aval, DWTy)
+
+
+def _pair(x: DW) -> ops.Pair:
+    return ops.Pair(x.hi, x.lo)
+
+
+def _dw(p: ops.Pair) -> DW:
+    return DW(p.hi, p.lo)
+
+
+def _float0_zeros(aval: Any) -> Any:
+    return np.zeros(aval.shape, dtype=jax.dtypes.float0)
+
+
+def _zero_like(aval: Any) -> Any:
+    """Return a zero cotangent for an input of type `aval`."""
+    if _is_dw_ty(aval):
+        z = jnp.zeros(aval.shape, aval.dtype)
+        return pack(z, z, normalize=False)
+    if jnp.issubdtype(aval.dtype, jnp.inexact):
+        return jnp.zeros(aval.shape, aval.dtype)
+    return _float0_zeros(aval)
+
+
+def _to_leading(x: Any, dim: Any, size: int) -> Any:
+    """Move a batched argument's mapped axis to the front, or add one."""
+    aval = _ty(x)
+    if _is_dw_ty(aval):
+        if dim is None:
+            shape = (size, *aval.shape)
+            return linear(
+                jax.lax.broadcast_in_dim_p,
+                x,
+                shape=shape,
+                broadcast_dimensions=tuple(range(1, len(shape))),
+                sharding=None,
+            )
+        return x  # a DW is always mapped along its leading axis
+    if dim is None:
+        return jnp.broadcast_to(x, (size, *aval.shape))
+    return jnp.moveaxis(x, dim, 0)
+
+
+# ---------------------------------------------------------------------------
+# Pack / Unpack
+
+
+class Pack(HiPrim):
+    """``(hi, lo) -> DW``. With ``normalize``, renormalise with TwoSum first."""
+
+    def __init__(self, hi_aval: Any, lo_aval: Any, *, normalize: bool) -> None:
+        self.in_avals = (hi_aval, lo_aval)
+        self.out_aval = DWTy(tuple(hi_aval.shape), jnp.dtype(hi_aval.dtype))
+        self.params = {"normalize": normalize}
+        super().__init__()
+
+    def expand(self, hi: Any, lo: Any) -> DW:
+        if self.normalize:
+            return DW(*two_sum(jnp.asarray(hi), jnp.asarray(lo)))
+        return DW(hi, lo)
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        th, tl = (instantiate_zeros(t) for t in tangents)
+        return self(*primals), pack(th, tl, normalize=True)
+
+    def vjp_fwd(self, nzs_in: Any, hi: Any, lo: Any) -> Any:
+        return self(hi, lo), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        # The value is hi + lo, so its derivative with respect to each part is
+        # 1: both get the cotangent, rounded to the component dtype.
+        gh, _ = unpack(instantiate_zeros(g))
+        return (gh, gh)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        hi, lo = (
+            jnp.moveaxis(a, d, 0) if d is not None else a
+            for a, d in zip(args, dims, strict=True)
+        )
+        hi, lo = jnp.broadcast_arrays(
+            *(
+                jnp.broadcast_to(a, (axis_data.size, *a.shape)) if d is None else a
+                for a, d in zip((hi, lo), dims, strict=True)
+            )
+        )
+        return pack(hi, lo, normalize=self.normalize), DWSpec()
+
+
+class Unpack(HiPrim):
+    """``DW -> (hi, lo)``."""
+
+    def __init__(self, x_aval: DWTy) -> None:
+        self.in_avals = (x_aval,)
+        part = ShapedArray(x_aval.shape, x_aval.dtype)
+        self.out_aval = (part, part)
+        self.params: dict[str, Any] = {}
+        super().__init__()
+
+    def expand(self, x: DW) -> tuple[Any, Any]:
+        return (x.hi, x.lo)
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        return self(*primals), unpack(instantiate_zeros(tangents[0]))
+
+    def vjp_fwd(self, nzs_in: Any, x: Any) -> Any:
+        return self(x), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        gh, gl = (instantiate_zeros(t) for t in g)
+        return (pack(gh, gl, normalize=True),)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        (x,), (d,) = args, dims
+        return unpack(x), (None, None) if d is None else (0, 0)
+
+
+def pack(hi: Any, lo: Any, *, normalize: bool = True) -> DW:
+    """Build a `DW` from two arrays of one floating dtype and shape."""
+    hi = jnp.asarray(hi)
+    lo = jnp.asarray(lo, hi.dtype)
+    return Pack(_ty(hi), _ty(lo), normalize=normalize)(hi, lo)
+
+
+def unpack(x: DW) -> tuple[Any, Any]:
+    """Return the two component arrays of a `DW`."""
+    return Unpack(_ty(x))(x)
+
+
+# ---------------------------------------------------------------------------
+# Elementwise arithmetic
+
+_BINARY: dict[str, Callable[[ops.Pair, ops.Pair], ops.Pair]] = {
+    "add": ops.add,
+    "sub": ops.sub,
+    "mul": ops.mul,
+    "div": ops.div,
+    "max": ops.maximum,
+    "min": ops.minimum,
+}
+_UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
+    "neg": ops.neg,
+    "abs": ops.abs,
+    "sqrt": ops.sqrt,
+    "sign": ops.sign,
+}
+
+
+class Elementwise(HiPrim):
+    """Elementwise double-word arithmetic. ``op`` names it; ``n`` is a power."""
+
+    def __init__(self, op: str, *avals: DWTy, n: int = 0) -> None:
+        if len({a.shape for a in avals}) != 1 or len({a.dtype for a in avals}) != 1:
+            msg = f"{op}: operands must share shape and dtype, got {avals}"
+            raise TypeError(msg)
+        self.in_avals = avals
+        self.out_aval = avals[0]
+        self.params = {"op": op, "n": n}
+        super().__init__()
+
+    def expand(self, *args: DW) -> DW:
+        op, pairs = self.op, [_pair(a) for a in args]
+        if op in _BINARY:
+            return _dw(_BINARY[op](*pairs))
+        if op == "ipow":
+            return _dw(ops.integer_pow(pairs[0], self.n))
+        return _dw(_UNARY[op](pairs[0]))
+
+    def _tangent(  # noqa: C901, PLR0911  # one branch per op
+        self, primals: Sequence[Any], out: Any, tangents: Sequence[Any]
+    ) -> Any:
+        op, t = self.op, [instantiate_zeros(t) for t in tangents]
+        x = primals[0]
+        match op:
+            case "add":
+                return add(t[0], t[1])
+            case "sub":
+                return sub(t[0], t[1])
+            case "mul":
+                return add(mul(t[0], primals[1]), mul(x, t[1]))
+            case "div":
+                return div(sub(t[0], mul(out, t[1])), primals[1])
+            case "neg":
+                return neg(t[0])
+            case "abs":
+                return mul(sign(x), t[0])
+            case "sign":
+                return _zero_like(_ty(x))
+            case "sqrt":
+                return div(t[0], add(out, out))
+            case "ipow":
+                n = self.n
+                return t[0] if n == 1 else mul(_scale(integer_pow(x, n - 1), n), t[0])
+            case "max" | "min":
+                take_x = compare("ge" if op == "max" else "le", x, primals[1])
+                return select(take_x, t[0], t[1])
+        raise NotImplementedError(op)
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        out = self(*primals)
+        return out, self._tangent(primals, out, tangents)
+
+    def vjp_fwd(self, nzs_in: Any, *args: Any) -> Any:
+        out = self(*args)
+        return out, (args, out)
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        (args, out), g = res, instantiate_zeros(g)
+        op = self.op
+        match op:
+            case "add":
+                return (g, g)
+            case "sub":
+                return (g, neg(g))
+            case "mul":
+                return (mul(g, args[1]), mul(g, args[0]))
+            case "div":
+                gx = div(g, args[1])
+                return (gx, neg(mul(gx, out)))
+            case "max" | "min":
+                take_x = compare("ge" if op == "max" else "le", args[0], args[1])
+                zero = _zero_like(_ty(g))
+                return (select(take_x, g, zero), select(take_x, zero, g))
+            case _:  # unary: linear in its tangent, so transpose = same map
+                return (self._tangent(args, out, [g]),)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        args = [
+            _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
+        ]
+        return elementwise(self.op, *args, n=self.n), DWSpec()
+
+
+def _scale(x: DW, c: int) -> DW:
+    aval = _ty(x)
+    return mul(
+        x, pack(jnp.full(aval.shape, c, aval.dtype), jnp.zeros(aval.shape, aval.dtype))
+    )
+
+
+def elementwise(op: str, *args: DW, n: int = 0) -> DW:
+    """Bind an `Elementwise` primitive."""
+    return Elementwise(op, *(_ty(a) for a in args), n=n)(*args)
+
+
+def add(x: DW, y: DW) -> DW:
+    """``x + y``."""
+    return elementwise("add", x, y)
+
+
+def sub(x: DW, y: DW) -> DW:
+    """``x - y``."""
+    return elementwise("sub", x, y)
+
+
+def mul(x: DW, y: DW) -> DW:
+    """``x * y``."""
+    return elementwise("mul", x, y)
+
+
+def div(x: DW, y: DW) -> DW:
+    """``x / y``."""
+    return elementwise("div", x, y)
+
+
+def neg(x: DW) -> DW:
+    """``-x``."""
+    return elementwise("neg", x)
+
+
+def sign(x: DW) -> DW:
+    """``sign(x)``."""
+    return elementwise("sign", x)
+
+
+def integer_pow(x: DW, n: int) -> DW:
+    """``x ** n`` for a Python integer `n`."""
+    return elementwise("ipow", x, n=n)
+
+
+# ---------------------------------------------------------------------------
+# Comparisons
+
+
+class Compare(HiPrim):
+    """``x <op> y`` for a comparison ``op`` in lt, le, gt, ge, eq, ne."""
+
+    def __init__(self, op: str, x_aval: DWTy, y_aval: DWTy) -> None:
+        self.in_avals = (x_aval, y_aval)
+        self.out_aval = ShapedArray(x_aval.shape, jnp.bool_)
+        self.params = {"op": op}
+        super().__init__()
+
+    def expand(self, x: DW, y: DW) -> Any:
+        return ops.compare(self.op, _pair(x), _pair(y))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        return self(*primals), _float0_zeros(self.out_aval)
+
+    def vjp_fwd(self, nzs_in: Any, x: Any, y: Any) -> Any:
+        return self(x, y), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        return tuple(_zero_like(a) for a in self.in_avals)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        x, y = (
+            _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
+        )
+        return compare(self.op, x, y), 0
+
+
+def compare(op: str, x: DW, y: DW) -> Any:
+    """Compare two `DW`s elementwise."""
+    return Compare(op, _ty(x), _ty(y))(x, y)
+
+
+# ---------------------------------------------------------------------------
+# Linear (structural) operations
+
+
+def _freeze(params: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
+    def fix(v: Any) -> Any:
+        if isinstance(v, list):
+            return tuple(fix(i) for i in v)
+        return v
+
+    return tuple(sorted((k, fix(v)) for k, v in params.items()))
+
+
+class Linear(HiPrim):
+    """A `jax.lax` primitive that only rearranges values, on `DW` operands.
+
+    ``dw_mask[i]`` says which operands are `DW`s; the others (indices, the
+    ``which`` of a select) are plain arrays passed through unchanged. The
+    primitive must be linear in its `DW` operands jointly, and act on each
+    element without arithmetic, so that applying it to the ``hi`` parts and
+    to the ``lo`` parts separately is exact.
+    """
+
+    def __init__(
+        self,
+        prim: Primitive,
+        dw_mask: tuple[bool, ...],
+        params: tuple[tuple[str, Any], ...],
+        *avals: Any,
+    ) -> None:
+        self.in_avals = avals
+        lo_avals = [jax.ShapeDtypeStruct(a.shape, a.dtype) for a in avals]
+        out = jax.eval_shape(lambda *xs: prim.bind(*xs, **dict(params)), *lo_avals)
+        self.out_aval = DWTy(tuple(out.shape), jnp.dtype(out.dtype))
+        self.params = {"prim": prim, "dw_mask": dw_mask, "prim_params": params}
+        super().__init__()
+
+    def _apply(self, xs: Sequence[Any]) -> Any:
+        return self.prim.bind(*xs, **dict(self.prim_params))
+
+    def _parts(self, args: Sequence[Any], which: int) -> list[Any]:
+        return [
+            (a.hi if which == 0 else a.lo) if m else a
+            for a, m in zip(args, self.dw_mask, strict=True)
+        ]
+
+    def expand(self, *args: Any) -> DW:
+        return DW(self._apply(self._parts(args, 0)), self._apply(self._parts(args, 1)))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        ts = [
+            instantiate_zeros(t) if m else p
+            for p, t, m in zip(primals, tangents, self.dw_mask, strict=True)
+        ]
+        return self(*primals), self(*ts)
+
+    def vjp_fwd(self, nzs_in: Any, *args: Any) -> Any:
+        plain = tuple(None if m else a for a, m in zip(args, self.dw_mask, strict=True))
+        return self(*args), plain
+
+    def vjp_bwd_retval(self, plain: Any, g: Any) -> Any:
+        # Transpose the *array* operation with JAX, then run that transpose on
+        # the double-word cotangent through quax: its reshapes, pads and
+        # reductions dispatch back to `Linear` and `Sum`, so the transpose is
+        # itself double-word (a broadcast's transpose is a compensated sum).
+        from quax import quaxify  # noqa: PLC0415
+
+        from .core import DoubleWord  # noqa: PLC0415  # circular
+
+        mask = self.dw_mask
+        dw_avals = [a for a, m in zip(self.in_avals, mask, strict=True) if m]
+
+        def f(*dws: Any) -> Any:
+            it = iter(dws)
+            return self._apply(
+                [next(it) if m else p for p, m in zip(plain, mask, strict=True)]
+            )
+
+        zeros = [jnp.zeros(a.shape, a.dtype) for a in dw_avals]
+        _, f_vjp = jax.vjp(f, *zeros)
+        cts = quaxify(f_vjp)(DoubleWord(instantiate_zeros(g)))
+        cts_it = iter(cts)
+        return tuple(
+            next(cts_it).leaf if m else _zero_like(a)
+            for a, m in zip(self.in_avals, mask, strict=True)
+        )
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        mask = self.dw_mask
+        size = axis_data.size
+        args = [
+            _to_leading(a, d, size) if m else a
+            for a, d, m in zip(args, dims, mask, strict=True)
+        ]
+        in_axes = [0 if m else d for d, m in zip(dims, mask, strict=True)]
+        parts = [unpack(a) if m else (a, a) for a, m in zip(args, mask, strict=True)]
+        his = [p[0] for p in parts]
+        los = [p[1] for p in parts]
+        fn = jax.vmap(lambda *xs: self._apply(xs), in_axes=in_axes)
+        return pack(fn(*his), fn(*los), normalize=False), DWSpec()
+
+
+def linear(prim: Primitive, *args: Any, **params: Any) -> DW:
+    """Apply a rearranging `jax.lax` primitive to `DW` (and plain) operands."""
+    mask = tuple(isinstance(a, DW) for a in args)
+    return Linear(prim, mask, _freeze(params), *(_ty(a) for a in args))(*args)
+
+
+def select(which: Any, *cases: DW) -> DW:
+    """``jax.lax.select_n`` with a boolean or integer ``which``."""
+    return linear(jax.lax.select_n_p, which, *cases)
+
+
+# ---------------------------------------------------------------------------
+# Reductions
+
+
+class Sum(HiPrim):
+    """Sum over ``axes`` with a compensated (pairwise) sum."""
+
+    def __init__(self, x_aval: DWTy, axes: tuple[int, ...], impl: str) -> None:
+        self.in_avals = (x_aval,)
+        shape = tuple(s for i, s in enumerate(x_aval.shape) if i not in axes)
+        self.out_aval = DWTy(shape, x_aval.dtype)
+        self.params = {"axes": axes, "impl": impl}
+        super().__init__()
+
+    def expand(self, x: DW) -> DW:
+        from .kernels.sum import row_sum  # noqa: PLC0415
+
+        return _dw(row_sum(_pair(x), self.axes, impl=self.impl))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        return self(*primals), self(instantiate_zeros(tangents[0]))
+
+    def vjp_fwd(self, nzs_in: Any, x: Any) -> Any:
+        return self(x), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        (aval,) = self.in_avals
+        kept = tuple(i for i in range(aval.ndim) if i not in self.axes)
+        return (
+            linear(
+                jax.lax.broadcast_in_dim_p,
+                instantiate_zeros(g),
+                shape=aval.shape,
+                broadcast_dimensions=kept,
+                sharding=None,
+            ),
+        )
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        (x,), (d,) = args, dims
+        x = _to_leading(x, d, axis_data.size)
+        axes = tuple(a + 1 for a in self.axes)
+        return reduce_sum(x, axes), DWSpec()
+
+
+def reduce_sum(x: DW, axes: tuple[int, ...]) -> DW:
+    """Sum `x` over `axes`."""
+    from .kernels.config import resolve_impl  # noqa: PLC0415
+
+    return Sum(_ty(x), tuple(sorted(axes)), resolve_impl())(x)
+
+
+class Matmul(HiPrim):
+    """Batched matrix product ``(B, M, K) @ (B, K, N) -> (B, M, N)``."""
+
+    def __init__(self, a_aval: DWTy, b_aval: DWTy, impl: str) -> None:
+        (bsz, m, k), (bsz2, k2, n) = a_aval.shape, b_aval.shape
+        if bsz != bsz2 or k != k2:
+            msg = f"matmul shapes {a_aval.shape} and {b_aval.shape} do not match"
+            raise TypeError(msg)
+        self.in_avals = (a_aval, b_aval)
+        self.out_aval = DWTy((bsz, m, n), a_aval.dtype)
+        self.params = {"impl": impl}
+        super().__init__()
+
+    def expand(self, a: DW, b: DW) -> DW:
+        from .kernels.matmul import batched_matmul  # noqa: PLC0415
+
+        return _dw(batched_matmul(_pair(a), _pair(b), impl=self.impl))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        (a, b), (ta, tb) = primals, [instantiate_zeros(t) for t in tangents]
+        return self(a, b), add(matmul(ta, b), matmul(a, tb))
+
+    def vjp_fwd(self, nzs_in: Any, a: Any, b: Any) -> Any:
+        return self(a, b), (a, b)
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        (a, b), g = res, instantiate_zeros(g)
+        return (matmul(g, _swap(b)), matmul(_swap(a), g))
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        size = axis_data.size
+        a, b = (_to_leading(x, d, size) for x, d in zip(args, dims, strict=True))
+        (v, bsz, m, k), (_, _, _, n) = _ty(a).shape, _ty(b).shape
+        a = reshape(a, (v * bsz, m, k))
+        b = reshape(b, (v * bsz, k, n))
+        return reshape(matmul(a, b), (v, bsz, m, n)), DWSpec()
+
+
+def _swap(x: DW) -> DW:
+    return linear(jax.lax.transpose_p, x, permutation=(0, 2, 1))
+
+
+def reshape(x: DW, shape: tuple[int, ...]) -> DW:
+    """Reshape a `DW`."""
+    return linear(
+        jax.lax.reshape_p, x, new_sizes=tuple(shape), dimensions=None, sharding=None
+    )
+
+
+def matmul(a: DW, b: DW) -> DW:
+    """``(B, M, K) @ (B, K, N)`` for `DW`s."""
+    from .kernels.config import resolve_impl  # noqa: PLC0415
+
+    return Matmul(_ty(a), _ty(b), resolve_impl())(a, b)

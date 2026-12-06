@@ -1,0 +1,305 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+"""`quax` dispatch rules: `jax.lax` primitives onto the hijax primitives.
+
+Each rule unwraps `DoubleWord` arguments to their hijax leaves, lifts plain
+array operands to double-word (``lo = 0``), broadcasts scalars, binds the hijax
+primitive, and wraps the result back up. Importing this module registers them.
+"""
+
+import importlib
+import math
+from collections.abc import Callable
+from typing import Any
+
+import jax
+import jax.numpy as jnp
+import quax
+from jax import lax
+from jax.extend.core import Primitive
+from jaxtyping import Array, ArrayLike
+
+from . import prims
+from .core import DoubleWord
+from .hitype import DW
+
+# `add_any`, used for cotangent accumulation; private, so look it up softly.
+_add_any_p: Any = getattr(
+    importlib.import_module("jax._src.ad_util"), "add_jaxvals_p", None
+)
+
+Operand = DoubleWord | ArrayLike
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+
+
+def _dtype_of(*xs: Operand) -> Any:
+    return next(x.dtype for x in xs if isinstance(x, DoubleWord))
+
+
+def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
+    """Make a hijax leaf for `x`, cast to `dtype` and broadcast to `shape`."""
+    if isinstance(x, DoubleWord):
+        leaf = x.leaf
+    else:
+        arr = jnp.asarray(x)
+        if jnp.issubdtype(arr.dtype, jnp.floating) and (
+            jnp.finfo(arr.dtype).nmant > jnp.finfo(dtype).nmant
+        ):  # a wider float keeps its extra bits
+            hi = arr.astype(dtype)
+            lo = (arr - hi.astype(arr.dtype)).astype(dtype)
+        else:
+            hi = arr.astype(dtype)
+            lo = jnp.zeros_like(hi)
+        leaf = prims.pack(hi, lo, normalize=False)
+    ty = jax.typeof(leaf)
+    if shape is not None and tuple(ty.shape) != tuple(shape):
+        leaf = prims.linear(
+            lax.broadcast_in_dim_p,
+            leaf,
+            shape=tuple(shape),
+            broadcast_dimensions=tuple(range(len(shape) - len(ty.shape), len(shape))),
+            sharding=None,
+        )
+    return leaf
+
+
+def _lift_all(*xs: Operand) -> list[DW]:
+    dtype = _dtype_of(*xs)
+    shape = jnp.broadcast_shapes(*(jnp.shape(x) for x in xs))
+    return [_lift(x, dtype, shape) for x in xs]
+
+
+def _register_nary(prim: Primitive, arity: int, fn: Callable[..., Any]) -> None:
+    """Register `fn(*leaves)` on every operand combination with a DoubleWord."""
+    for mask in range(1, 2**arity):
+        types = [DoubleWord if (mask >> i) & 1 else ArrayLike for i in range(arity)]
+
+        def rule(*args: Any, **params: Any) -> Any:
+            out = fn(*_lift_all(*args))
+            return DoubleWord(out) if isinstance(out, DW) else out
+
+        quax.register(prim)(_with_signature(rule, prim, types))
+
+
+def _with_signature(rule: Any, prim: Primitive, types: list[Any]) -> Any:
+    import inspect  # noqa: PLC0415
+
+    params = [
+        inspect.Parameter(f"x{i}", inspect.Parameter.POSITIONAL_ONLY, annotation=t)
+        for i, t in enumerate(types)
+    ]
+    params.append(inspect.Parameter("params", inspect.Parameter.VAR_KEYWORD))
+    rule.__signature__ = inspect.Signature(params)
+    names = "_".join("dw" if t is DoubleWord else "array" for t in types)
+    rule.__name__ = rule.__qualname__ = f"{prim.name}_{names}"
+    return rule
+
+
+# ---------------------------------------------------------------------------
+# Arithmetic and comparisons
+
+for _prim, _op in [
+    (lax.add_p, "add"),
+    (lax.sub_p, "sub"),
+    (lax.mul_p, "mul"),
+    (lax.div_p, "div"),
+    (lax.max_p, "max"),
+    (lax.min_p, "min"),
+]:
+    _register_nary(_prim, 2, lambda x, y, _op=_op: prims.elementwise(_op, x, y))
+
+if _add_any_p is not None:
+    _register_nary(_add_any_p, 2, prims.add)
+
+for _prim, _op in [
+    (lax.lt_p, "lt"),
+    (lax.le_p, "le"),
+    (lax.gt_p, "gt"),
+    (lax.ge_p, "ge"),
+    (lax.eq_p, "eq"),
+    (lax.ne_p, "ne"),
+]:
+    _register_nary(_prim, 2, lambda x, y, _op=_op: prims.compare(_op, x, y))
+
+for _prim, _op in [
+    (lax.neg_p, "neg"),
+    (lax.abs_p, "abs"),
+    (lax.sign_p, "sign"),
+    (lax.sqrt_p, "sqrt"),
+]:
+    _register_nary(_prim, 1, lambda x, _op=_op: prims.elementwise(_op, x))
+
+if hasattr(lax, "square_p"):
+    _register_nary(lax.square_p, 1, lambda x: prims.mul(x, x))
+
+
+@quax.register(lax.integer_pow_p)
+def _(x: DoubleWord, /, *, y: int) -> DoubleWord:
+    return DoubleWord(prims.integer_pow(x.leaf, y))
+
+
+@quax.register(lax.is_finite_p)
+def _(x: DoubleWord, /) -> Array:
+    return jnp.isfinite(x.hi)
+
+
+# ---------------------------------------------------------------------------
+# Reductions and contractions
+
+
+@quax.register(lax.reduce_sum_p)
+def _(x: DoubleWord, /, *, axes: tuple[int, ...], **params: Any) -> DoubleWord:
+    return DoubleWord(prims.reduce_sum(x.leaf, tuple(axes)))
+
+
+def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
+    """Canonicalise to ``(B, M, K) @ (B, K, N)`` and bind `Matmul`."""
+    dtype = _dtype_of(lhs, rhs)
+    a, b = _lift(lhs, dtype), _lift(rhs, dtype)
+    ta, tb = jax.typeof(a), jax.typeof(b)
+    (lc, rc), (lb, rb) = dimension_numbers
+    lfree = [d for d in range(ta.ndim) if d not in lc and d not in lb]
+    rfree = [d for d in range(tb.ndim) if d not in rc and d not in rb]
+    batch = tuple(ta.shape[d] for d in lb)
+    m_shape = tuple(ta.shape[d] for d in lfree)
+    n_shape = tuple(tb.shape[d] for d in rfree)
+    bsz, m, n = math.prod(batch), math.prod(m_shape), math.prod(n_shape)
+    k = math.prod(ta.shape[d] for d in lc)
+
+    def canon(x: DW, perm: list[int], shape: tuple[int, ...]) -> DW:
+        if perm != list(range(len(perm))):
+            x = prims.linear(lax.transpose_p, x, permutation=tuple(perm))
+        return prims.reshape(x, shape)
+
+    a = canon(a, [*lb, *lfree, *lc], (bsz, m, k))
+    b = canon(b, [*rb, *rc, *rfree], (bsz, k, n))
+    out = prims.reshape(prims.matmul(a, b), (*batch, *m_shape, *n_shape))
+    return DoubleWord(out)
+
+
+for _types in (
+    [DoubleWord, DoubleWord],
+    [DoubleWord, ArrayLike],
+    [ArrayLike, DoubleWord],
+):
+
+    def _dot_rule(
+        lhs: Any, rhs: Any, /, *, dimension_numbers: Any, **params: Any
+    ) -> DoubleWord:
+        return _dot(lhs, rhs, dimension_numbers)
+
+    quax.register(lax.dot_general_p)(
+        _with_signature(_dot_rule, lax.dot_general_p, _types)
+    )
+
+
+# ---------------------------------------------------------------------------
+# Rearrangements: one generic hijax primitive
+
+
+def _linear_unary(prim: Primitive) -> None:
+    @quax.register(prim)
+    def _(x: DoubleWord, /, **params: Any) -> DoubleWord:
+        return DoubleWord(prims.linear(prim, x.leaf, **params))
+
+
+for _prim in (
+    lax.broadcast_in_dim_p,
+    lax.reshape_p,
+    lax.transpose_p,
+    lax.squeeze_p,
+    lax.slice_p,
+    lax.rev_p,
+    lax.copy_p,
+):
+    _linear_unary(_prim)
+
+
+@quax.register(lax.select_n_p)
+def _(which: ArrayLike, /, *cases: Operand) -> DoubleWord | Array:
+    if not any(isinstance(c, DoubleWord) for c in cases):  # plum matches all-array
+        return lax.select_n_p.bind(which, *cases)
+    leaves = _lift_all(*cases)
+    shape = jax.typeof(leaves[0]).shape
+    which = jnp.broadcast_to(which, shape)
+    return DoubleWord(prims.select(which, *leaves))
+
+
+@quax.register(lax.concatenate_p)
+def _(*xs: Operand, dimension: int) -> DoubleWord | Array:
+    if not any(isinstance(x, DoubleWord) for x in xs):
+        return lax.concatenate_p.bind(*xs, dimension=dimension)
+    dtype = _dtype_of(*xs)
+    leaves = [_lift(x, dtype) for x in xs]
+    return DoubleWord(prims.linear(lax.concatenate_p, *leaves, dimension=dimension))
+
+
+if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
+
+    @quax.register(lax.stack_p)
+    def _stack_rule(*xs: Operand, axis: int) -> DoubleWord | Array:
+        if not any(isinstance(x, DoubleWord) for x in xs):
+            return lax.stack_p.bind(*xs, axis=axis)
+        dtype = _dtype_of(*xs)
+        leaves = [_lift(x, dtype) for x in xs]
+        return DoubleWord(prims.linear(lax.stack_p, *leaves, axis=axis))
+
+
+@quax.register(lax.pad_p)
+def _(x: DoubleWord, padding_value: Operand, /, *, padding_config: Any) -> DoubleWord:
+    pv = _lift(padding_value, x.dtype)
+    config = tuple(tuple(int(i) for i in c) for c in padding_config)
+    return DoubleWord(prims.linear(lax.pad_p, x.leaf, pv, padding_config=config))
+
+
+if hasattr(lax, "stop_gradient_p"):  # a primitive of its own in newer JAX
+
+    @quax.register(lax.stop_gradient_p)
+    def _stop_gradient_rule(x: DoubleWord, /) -> DoubleWord:
+        # Through the components, so no cotangent reaches either word.
+        hi, lo = prims.unpack(x.leaf)
+        return DoubleWord(
+            prims.pack(lax.stop_gradient(hi), lax.stop_gradient(lo), normalize=False)
+        )
+
+
+@quax.register(lax.dynamic_slice_p)
+def _(x: DoubleWord, /, *indices: ArrayLike, slice_sizes: Any) -> DoubleWord:
+    return DoubleWord(
+        prims.linear(lax.dynamic_slice_p, x.leaf, *indices, slice_sizes=slice_sizes)
+    )
+
+
+@quax.register(lax.dynamic_update_slice_p)
+def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike) -> DoubleWord:
+    u = _lift(update, x.dtype)
+    return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *indices))
+
+
+# ---------------------------------------------------------------------------
+# Conversions
+
+
+@quax.register(lax.convert_element_type_p)
+def _(x: DoubleWord, /, *, new_dtype: Any, **params: Any) -> DoubleWord | Array:
+    hi, lo = prims.unpack(x.leaf)
+    if jnp.dtype(new_dtype) == hi.dtype:
+        return x  # `jnp` inserts no-op casts freely; stay a DoubleWord.
+    if jnp.issubdtype(new_dtype, jnp.floating) and (
+        jnp.finfo(new_dtype).nmant > jnp.finfo(hi.dtype).nmant
+    ):  # widening: the sum is (nearly) exact in the wider type
+        return hi.astype(new_dtype) + lo.astype(new_dtype)
+    if jnp.issubdtype(new_dtype, jnp.integer):
+        # Truncate hi + lo toward zero. If hi is not an integer, |lo| is too
+        # small to cross one; if it is, lo can push the value just below it.
+        whole = jnp.trunc(hi)
+        is_int = whole == hi
+        step = jnp.where(
+            is_int & (hi > 0) & (lo < 0),
+            -1,
+            jnp.where(is_int & (hi < 0) & (lo > 0), 1, 0),
+        ).astype(hi.dtype)
+        return lax.convert_element_type(whole + step, new_dtype)
+    return lax.convert_element_type(hi, new_dtype)

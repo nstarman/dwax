@@ -22,9 +22,10 @@ same dtype, and uses error-free transformations so the pair carries twice the
 precision of one: about 14 decimal digits from two float32s, about 32 from two
 float64s ("double-double").
 
-It is built on [`quax`](https://github.com/nstarman/quax), so existing JAX code
-(`jnp.sum`, `x @ y`, `jnp.where`, a solver you did not write) runs on it
-unchanged under `jit`, `vmap` and `grad`.
+It is built on [`quax`](https://github.com/nstarman/quax) and JAX's experimental
+hijax types, so existing JAX code (`jnp.sum`, `x @ y`, `jnp.where`, a solver you
+did not write) runs on it unchanged under `jit`, `vmap`, `grad` and `scan`, and
+the double-word type shows up in jaxprs as `dw32` / `dw64`.
 
 Use it where float64 is missing or slow (TPUs, Apple GPUs, consumer NVIDIA
 GPUs), or where float64 is not enough.
@@ -34,6 +35,9 @@ GPUs), or where float64 is not enough.
 ```bash
 pip install dwax
 ```
+
+`dwax` needs JAX 0.10.2 or newer and a `quax` with `quax.experimental.hijax`
+(currently `quax`'s `main` branch).
 
 ## Quick start
 
@@ -57,17 +61,17 @@ y = f(x)  # a DoubleWord
 y.to_numpy()  # agrees with float64 to ~1e-15 relative
 ```
 
-For gradients in double-word precision, put `quaxify` outside `grad`:
-`quax.quaxify(jax.grad(f))(x)`.
+Gradients come out as `DoubleWord`s in double-word precision, whether `quaxify`
+is inside or outside `jax.grad`.
 
 ## What is supported
 
 Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
 comparisons, `sum` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`), and the
-structural operations (reshape, transpose, broadcast, slicing, `where`,
-`concatenate`). Any other primitive raises rather than silently rounding. See
-[the sharp bits](https://nstarman.github.io/dwax/sharp-bits/) before relying on
-it.
+structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
+`concatenate`, `stack`). Any other primitive raises rather than silently
+rounding. See [the sharp bits](https://nstarman.github.io/dwax/sharp-bits/)
+before relying on it.
 
 ## Citation
 

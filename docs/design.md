@@ -25,22 +25,53 @@ up honestly in a jaxpr, but no existing `jnp` code runs on it.
 
 **A quax `ArrayValue`.** A pytree of two arrays with a dispatch rule per
 primitive. Existing code runs on it unchanged, and anything without a rule fails
-loudly.
+loudly. But the type disappears from the jaxpr, and autodiff sees two
+independent float arrays: `jax.grad(quax.quaxify(f))` differentiates the
+error-free transformations themselves, which (for example) sends the same
+cotangent to both words and doubles the gradient.
 
-|                                      | Real dtype                | Extended dtype / hijax        | quax `ArrayValue` (dwax)     |
-| ------------------------------------ | ------------------------- | ----------------------------- | ---------------------------- |
-| Can ship as a library today          | No (needs XLA)            | Yes (hijax is experimental)   | Yes                          |
-| Existing `jnp`/`lax` code runs on it | Yes, once XLA supports it | No                            | Yes                          |
-| Type visible in the jaxpr            | Yes                       | Yes                           | No: two component arrays     |
-| `jit`, `vmap`, `grad`                | Native                    | Rules you write per transform | From the rules' `jnp` bodies |
+**Both: a quax value around a hijax leaf (what dwax does).** Each half covers
+the other's gap. The hijax type, `dw32`/`dw64`, is what JAX sees: it appears in
+jaxprs, carries its own `jvp`, `vjp` and batching rules written in double-word
+arithmetic, and lowers to two component arrays only at the end. The quax
+`DoubleWord` around it is what `jnp` sees: it routes every existing primitive to
+the double-word primitive that implements it.
+
+|                                      | Real dtype                | Hijax alone                   | quax alone     | quax + hijax (dwax)   |
+| ------------------------------------ | ------------------------- | ----------------------------- | -------------- | --------------------- |
+| Can ship as a library today          | No (needs XLA)            | Yes (experimental)            | Yes            | Yes (experimental)    |
+| Existing `jnp`/`lax` code runs on it | Yes, once XLA supports it | No                            | Yes            | Yes                   |
+| Type visible in the jaxpr            | Yes                       | Yes                           | No             | Yes                   |
+| `grad` in either order               | Native                    | Rules you write per transform | Only one order | Both, in double words |
 
 ## The representation
 
-A `DoubleWord` is an `equinox.Module` with two array fields, `hi` and `lo`, of
-the same floating dtype and shape. It reports itself to JAX as an array of that
-dtype and shape, which is what lets `jnp` functions accept it. The pair is kept
-normalised, `hi == fl(hi + lo)`, which makes comparisons exact and cheap
-(lexicographic on `(hi, lo)`).
+`DoubleWord` is a `quax` value with one field, `leaf`, a hijax value of type
+`DWTy(shape, dtype)`. That type lowers to two arrays of the component dtype,
+`hi` and `lo`, kept normalised (`hi == fl(hi + lo)`), which makes comparisons
+exact and cheap (lexicographic on `(hi, lo)`). To JAX's shape and dtype queries
+a `DoubleWord` reports the component dtype and its shape.
+
+```text
+{ lambda ; a:dw32[8]. let
+    b:dw32[8] = call_hi_primitive[_prim=Elementwise[{'op': 'mul', 'n': 0}]] a a
+    c:dw32[] = call_hi_primitive[_prim=Sum[{'axes': (0,), 'impl': 'reference'}]] b
+  in (c,) }
+```
+
+(`jax.make_jaxpr(quax.quaxify(lambda x: jnp.sum(x * x)))(x)`.)
+
+The hijax primitives are few and general:
+
+- `Elementwise(op)`: arithmetic, `sqrt`, `abs`, `sign`, `max`/`min`, integer
+  powers. Its derivative rules are written in double-word arithmetic, so a
+  gradient is as accurate as a value.
+- `Compare(op)`: the six comparisons, returning `bool`.
+- `Linear(prim)`: any structural primitive (reshape, transpose, slice, pad,
+  concatenate, `where`, ...), applied to `hi` and `lo` separately. Its transpose
+  comes from the array primitive's own.
+- `Sum` and `Matmul`: the reductions, which can lower to Pallas kernels.
+- `Pack` and `Unpack`: the only ways in and out of the type.
 
 ## The algorithms
 
