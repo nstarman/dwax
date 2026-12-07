@@ -102,3 +102,9 @@ Two known rough edges:
 - **`lax.scan` over a `DoubleWord` input needs a quax fix.** A double-word
   _carry_ works. Scanning _over_ a double-word array inside `quaxify` needs a
   `quax` whose scan rule keeps hijax types when it slices the scanned input.
+- **`eqx.filter_jit` and `jacfwd`/`hessian` do not work.** Equinox does not
+  recognise the hijax leaf as an array, so `eqx.filter_jit` treats it as static
+  and fails; use `jax.jit`. Forward-mode Jacobians are not supported by hijax
+  yet. Both fail loudly. (A design that keeps `DoubleWord` a plain pytree would
+  fix these, but then `jax.grad` outside `quaxify` accumulates cotangents with
+  plain float adds and silently drops to component precision.)
