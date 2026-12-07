@@ -67,6 +67,11 @@ class DWTy(HiType):
         """Manual-axis type: none (needed by ``lax.scan``'s carry check)."""
         return jax_core.empty_mat
 
+    @property
+    def vma(self) -> frozenset[Any]:
+        """Varying manual axes: none (read by ``lax.scan`` on older JAX)."""
+        return frozenset()
+
     # -- lowering: two arrays of the component dtype
     def lo_ty(self) -> list[Any]:
         """Return the low-level types, ``[hi, lo]``."""
