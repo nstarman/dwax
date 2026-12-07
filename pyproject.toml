@@ -90,6 +90,26 @@ test = [
 ]
 
 
+[tool.uv]
+# Floors for transitive dependencies, so `--resolution lowest` (the oldest-deps
+# CI job) does not pick ancient sdists that no longer build.
+constraint-dependencies = [
+  "appnope>=0.1.2",
+  "bleach>6.0",
+  "cffi>=1.14",
+  "decorator>=5.1.1",
+  "markdown>=3.8.1",
+  "matplotlib>=3.7.1",
+  "matplotlib-inline>=0.1.6",
+  "opt-einsum>=3.2.1",
+  "pickleshare>=0.7.5",
+  "psutil>=5.9.0",
+  "pyparsing>=3.0.0",
+  "pyzmq>=25.0",
+  "tornado>=6.5.7",
+  'scipy>=1.16.1; python_version >= "3.14"',
+]
+
 [tool.uv.sources]
 # `quax.experimental.hijax` is on quax's main branch but not yet released.
 # Drop this (and raise the floor above) once it is on PyPI.
