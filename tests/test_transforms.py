@@ -37,14 +37,6 @@ def test_grad_in_double_word(dtype):
     assert max_rel_err(g, ref) < TOL[dtype]
 
 
-@pytest.mark.xfail(
-    reason=(
-        "quax's scan rule traces the body on ShapeDtypeStruct slices of xs, which "
-        "drops the double-word type; needs the quax fix that slices hijax types "
-        "with their own leading-axis spec."
-    ),
-    strict=False,
-)
 def test_scan(dtype):
     x = random_dw(np.random.default_rng(2), 32, dtype)
 

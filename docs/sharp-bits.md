@@ -93,15 +93,12 @@ The double-word type is a `jax.experimental.hijax` type, reached through
 `quax.experimental.hijax`. Both are experimental: expect renames between JAX
 releases, and pin JAX if you depend on `dwax`.
 
-Two known rough edges:
+Known rough edges:
 
 - **JAX 0.10.2 reports leaked tracers that are not.** With
   `JAX_CHECK_TRACER_LEAKS=1`, any jitted hijax primitive is reported as a leak
   on JAX 0.10.2 through 0.11.0. It is a JAX regression, fixed in 0.11.1. The
   `dwax` test suite turns the check off.
-- **`lax.scan` over a `DoubleWord` input needs a quax fix.** A double-word
-  _carry_ works. Scanning _over_ a double-word array inside `quaxify` needs a
-  `quax` whose scan rule keeps hijax types when it slices the scanned input.
 - **`eqx.filter_jit` and `jacfwd`/`hessian` do not work.** Equinox does not
   recognise the hijax leaf as an array, so `eqx.filter_jit` treats it as static
   and fails; use `jax.jit`. Forward-mode Jacobians are not supported by hijax
