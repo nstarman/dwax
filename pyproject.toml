@@ -113,7 +113,7 @@ constraint-dependencies = [
 [tool.uv.sources]
 # `quax.experimental.hijax` is on quax's main branch but not yet released.
 # Drop this (and raise the floor above) once it is on PyPI.
-quax = { git = "https://github.com/nstarman/quax", branch = "feat/unified-register" }  # TODO: back to main once nstarman/quax#312 merges
+quax = { git = "https://github.com/nstarman/quax", branch = "feat/unified-register" } # TODO: back to main once nstarman/quax#312 merges
 
 
 [tool.hatch]
