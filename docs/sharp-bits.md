@@ -47,25 +47,26 @@ results that are themselves near the bottom of the range are still lost.
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.
 
-## A `DoubleWord` reports its component dtype
+## The dtype a `DoubleWord` reports
 
-To JAX, a float32 `DoubleWord` is a float32 array. Code that branches on dtype
-sees float32. The main victim is tolerances: a solver that uses
-`jnp.finfo(x.dtype).eps` will stop at float32 accuracy. Pass tolerances
-explicitly.
+With `jax_enable_x64` on, a float32 `DoubleWord` reports `dtype=float64` to JAX,
+because its precision (about 48 bits) is far closer to float64's than float32's.
+Python constants and float64 arrays then reach `dwax` unrounded and are split
+exactly into two float32s, `jnp.finfo(x.dtype)` gives float64 tolerances, and
+`x.astype(jnp.float32)` rounds to `hi`. The component dtype is always available
+as `x.component_dtype`.
 
-## Python constants are rounded first
+Without x64, and for float16 or float64 components, a `DoubleWord` reports its
+component dtype. Then a Python constant such as the `0.1` in `x * 0.1` is
+rounded to that dtype before `dwax` sees it, and tolerances taken from
+`jnp.finfo(x.dtype)` stop at component accuracy. Build exact constants as a
+`DoubleWord` (`DoubleWord.from_numpy(0.1)`) and pass tolerances explicitly.
 
-In `x * 0.1`, JAX turns `0.1` into a component-dtype array before `dwax` sees
-it, so the constant carries only component precision. For exact constants, build
-them as a `DoubleWord`: `x * DoubleWord.from_numpy(0.1)`.
+## Mixing component dtypes
 
-## Mixing with wider arrays follows JAX's promotion
-
-A float32 `DoubleWord` combined with a float64 array is promoted, as JAX would
-promote float32: the `DoubleWord` is widened to a plain float64 array
-(`hi + lo`, nearly exact), and the result is a plain float64 array. A float32
-`DoubleWord` combined with a float64 `DoubleWord` gives a float64 `DoubleWord`.
+A float32 `DoubleWord` combined with a float64 `DoubleWord` gives a float64
+`DoubleWord`. A plain array combined with a `DoubleWord` is split into the
+`DoubleWord`'s components, keeping any extra precision it has.
 
 ## Range is the component dtype's
 

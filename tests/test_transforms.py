@@ -68,7 +68,7 @@ def test_mixed_component_dtypes_promote():
         b = DoubleWord(jnp.ones(3, jnp.float64))
         out = quax.quaxify(lambda a, b: a + b)(a, b)
         assert isinstance(out, DoubleWord)
-        assert out.dtype == jnp.float64
+        assert out.component_dtype == jnp.float64
     finally:
         jax.config.update("jax_enable_x64", False)
 
