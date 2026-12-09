@@ -135,6 +135,9 @@ def test_kernel_interpret():
     assert max_rel_err(dwax.DoubleWord(oh, ol), ref) < 1e-13
 
 
+# Newer JAX deprecates Pallas's Triton backend in favour of Mosaic GPU; it
+# still lowers, and dsfloat's users still run it.
+@pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
 def test_kernel_lowers_to_triton():
     tr = pytest.importorskip("jax.experimental.pallas.triton")
     x = _kernel_input()
