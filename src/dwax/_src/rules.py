@@ -163,21 +163,21 @@ def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
 # Not `unwrap=`: `_dot` lifts each operand without broadcasting them together.
 @quax.register(lax.dot_general_p)
 def dot_general_dw_dw(
-    lhs: DoubleWord, rhs: DoubleWord, /, *, dimension_numbers: Any
+    lhs: DoubleWord, rhs: DoubleWord, /, *, dimension_numbers: Any, **params: Any
 ) -> DoubleWord:
     return _dot(lhs, rhs, dimension_numbers)
 
 
 @quax.register(lax.dot_general_p)
 def dot_general_dw_array(
-    lhs: DoubleWord, rhs: ArrayLike, /, *, dimension_numbers: Any
+    lhs: DoubleWord, rhs: ArrayLike, /, *, dimension_numbers: Any, **params: Any
 ) -> DoubleWord:
     return _dot(lhs, rhs, dimension_numbers)
 
 
 @quax.register(lax.dot_general_p)
 def dot_general_array_dw(
-    lhs: ArrayLike, rhs: DoubleWord, /, *, dimension_numbers: Any
+    lhs: ArrayLike, rhs: DoubleWord, /, *, dimension_numbers: Any, **params: Any
 ) -> DoubleWord:
     return _dot(lhs, rhs, dimension_numbers)
 
