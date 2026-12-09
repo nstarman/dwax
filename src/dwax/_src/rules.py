@@ -86,7 +86,9 @@ for _prim, _op in [
     )
 
 if _add_any_p is not None:
-    quax.register(_add_any_p, unwrap=DoubleWord)(lambda x, y: prims.add(x, y))  # noqa: PLW0108  (names the 2 operands)
+    quax.register(_add_any_p, unwrap=DoubleWord)(
+        lambda x, y: prims.elementwise("add", x, y)
+    )
 
 for _prim, _op in [
     (lax.lt_p, "lt"),
