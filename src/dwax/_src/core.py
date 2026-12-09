@@ -51,8 +51,7 @@ class DoubleWord(HiValue):
     """
 
     leaf: DW
-    """The hijax value. Declaring its type lets `quax.register` recognise rules
-    written against `DW` and unwrap `DoubleWord` operands."""
+    """The hijax value."""
 
     @classmethod
     def unwrap_operands(cls, args: tuple[Any, ...], /) -> list[Any]:

@@ -116,7 +116,7 @@ if hasattr(lax, "square_p"):
     quax.register(lax.square_p, unwrap=DoubleWord)(lambda x: prims.mul(x, x))
 
 
-@quax.register(lax.integer_pow_p)
+@quax.register(lax.integer_pow_p, unwrap=DoubleWord)
 def integer_pow_dw(x: DW, /, *, y: int) -> DW:
     return prims.integer_pow(x, y)
 
@@ -130,7 +130,7 @@ def _(x: DoubleWord, /) -> Array:
 # Reductions and contractions
 
 
-@quax.register(lax.reduce_sum_p)
+@quax.register(lax.reduce_sum_p, unwrap=DoubleWord)
 def reduce_sum_dw(x: DW, /, *, axes: tuple[int, ...]) -> DW:
     return prims.reduce_sum(x, tuple(axes))
 
@@ -160,11 +160,25 @@ def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
     return DoubleWord(out)
 
 
+# Not `unwrap=`: `_dot` lifts each operand without broadcasting them together.
 @quax.register(lax.dot_general_p)
-def dot_general_dw(
-    lhs: Operand, rhs: Operand, /, *, dimension_numbers: Any, **params: Any
+def dot_general_dw_dw(
+    lhs: DoubleWord, rhs: DoubleWord, /, *, dimension_numbers: Any
 ) -> DoubleWord:
-    # `quax.register` expands the unions and skips the array-array case.
+    return _dot(lhs, rhs, dimension_numbers)
+
+
+@quax.register(lax.dot_general_p)
+def dot_general_dw_array(
+    lhs: DoubleWord, rhs: ArrayLike, /, *, dimension_numbers: Any
+) -> DoubleWord:
+    return _dot(lhs, rhs, dimension_numbers)
+
+
+@quax.register(lax.dot_general_p)
+def dot_general_array_dw(
+    lhs: ArrayLike, rhs: DoubleWord, /, *, dimension_numbers: Any
+) -> DoubleWord:
     return _dot(lhs, rhs, dimension_numbers)
 
 
