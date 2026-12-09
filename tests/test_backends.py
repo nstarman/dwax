@@ -138,8 +138,14 @@ def test_kernel_interpret():
 # Newer JAX deprecates Pallas's Triton backend in favour of Mosaic GPU; it
 # still lowers, and dsfloat's users still run it.
 @pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
-def test_kernel_lowers_to_triton():
+def test_kernel_lowers_to_triton(monkeypatch):
     tr = pytest.importorskip("jax.experimental.pallas.triton")
+    try:  # JAX >= 0.11 reads the target GPU from the device; name one.
+        from jax._src import gpu_info  # noqa: PLC0415
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(gpu_info, "get_device_kind", lambda: "NVIDIA H100")
     x = _kernel_input()
     call = ft.partial(_call, compiler_params=tr.CompilerParams())
     text = jax.jit(call).trace(x).lower(lowering_platforms=("cuda",)).as_text()
