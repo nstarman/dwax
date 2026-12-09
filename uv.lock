@@ -2433,8 +2433,8 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.4.1.dev82"
-source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#4f404a43a1b5d954ca63cfc75ae30e1d7499adb5" }
+version = "0.4.1.dev83"
+source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#68a0e6bb8f922134e7feb15a162be9ba9bfd495a" }
 dependencies = [
     { name = "equinox" },
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
