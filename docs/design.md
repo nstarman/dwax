@@ -80,18 +80,22 @@ All arithmetic is built from three error-free transformations in
 
 - **TwoSum** (Knuth): `s = fl(a + b)` and its exact error, in 6 operations.
 - **FastTwoSum** (Dekker): the same in 3 operations, when `|a| >= |b|`.
-- **TwoProduct** (Dekker, with Veltkamp splitting): `p = fl(a * b)` and its
-  exact error, without needing an FMA. The splitting constant is
-  `2**ceil(p/2) + 1` for a `p`-bit significand, which is the only
-  dtype-dependent part: 4097 for float32, 134217729 for float64.
+- **TwoProduct**, by default from Dekker's exact partial products: each operand
+  is split by a bit mask into its top `p // 2` significand bits and the rest,
+  the four partial products are exact, and TwoSum adds them. No rounded product
+  ever enters an addition, so no compiler's FMA contraction can change it (see
+  [the sharp bits](sharp-bits.md)). `p + e` is `a * b` to `2**(2 - 2p)`. The
+  classic Dekker–Veltkamp TwoProduct, exact but dependent on the compiler not
+  contracting, is an opt-in.
 
 Addition and multiplication are the "accurate" double-word algorithms of Joldes,
 Muller and Popescu (2017), with relative error bounds of about `3u²` and `7u²`
-(the no-FMA multiply) for unit roundoff `u` of the component dtype. Division is
-long division with two correction steps; `sqrt` is one Newton step from the
-component-precision root. Sums use a balanced tree of double-word additions, so
-error grows like `log2(n) u²`. `dot_general` forms exact products in blocks
-along the contraction, sums each block pairwise, and accumulates the blocks in
+(the no-FMA multiply; about `4u²` more with the default TwoProduct) for unit
+roundoff `u` of the component dtype. Division is long division with two
+correction steps; `sqrt` is one Newton step from the component-precision root.
+Sums use a balanced tree of double-word additions, so error grows like
+`log2(n) u²`. `dot_general` forms exact products in blocks along the
+contraction, sums each block pairwise, and accumulates the blocks in
 double-word, so memory stays bounded.
 
 Special values follow IEEE semantics on `hi`: where the plain

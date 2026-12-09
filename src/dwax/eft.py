@@ -12,12 +12,33 @@ reassociation and no fused multiply-add contraction. See
 """
 
 __all__ = (
+    "TwoProdAlgorithm",
     "fast_two_sum",
+    "get_two_prod_algorithm",
     "rounded",
+    "set_two_prod_algorithm",
     "split",
+    "split_bits",
     "splitter",
     "two_prod",
+    "two_prod_algorithm",
+    "two_prod_split",
+    "two_prod_veltkamp",
     "two_sum",
 )
 
-from ._src.eft import fast_two_sum, rounded, split, splitter, two_prod, two_sum
+from ._src.eft import (
+    TwoProdAlgorithm,
+    fast_two_sum,
+    get_two_prod_algorithm,
+    rounded,
+    set_two_prod_algorithm,
+    split,
+    split_bits,
+    splitter,
+    two_prod,
+    two_prod_algorithm,
+    two_prod_split,
+    two_prod_veltkamp,
+    two_sum,
+)

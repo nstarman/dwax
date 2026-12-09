@@ -1,30 +1,38 @@
 # Sharp bits
 
-## XLA contracts `a * b + c` into an FMA
+## Compilers rewrite floating-point code
 
-Error-free transformations need each product rounded to the component dtype
-before it is added or subtracted. XLA:CPU emits its fused kernels with LLVM's
-`contract` flag, so inside one `jax.jit` a rounded product that feeds an add can
-become a fused multiply-add. On x86, `jax.jit(lambda a, b, c: a * b + c)`
-disagrees with the unfused result in about 20% of elements, and an early
-prototype of this library lost seven digits on `x * x` under `jit` but not
-eagerly.
+Error-free transformations are exact only if evaluated as written. Three
+compiler rewrites break them, and `dwax` defends against each. The probes in
+`tests/test_backends.py` catch all three: run them on every new backend (GPU,
+TPU, Metal) before trusting results there.
 
-None of `lax.optimization_barrier`, `lax.reduce_precision`, or an int32 bitcast
-round trip survives XLA's optimisation. A data-dependent select does, so
-[`dwax.eft.rounded`](api/eft.md) wraps each product that is later subtracted
-back off:
+**FMA contraction.** LLVM (behind XLA:CPU, XLA:GPU and Triton) may fuse a
+rounded product into a following add or subtract. That breaks Dekker's
+TwoProduct, which subtracts the rounded product back off. On x86,
+`jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
+20% of elements. So by default `dwax.eft.two_prod` never lets a rounded product
+enter an addition: it splits each operand with a bit mask
+([`split_bits`](api/eft.md)), forms the four partial products, which are exact,
+and sums them with TwoSum. An FMA on an exact product changes nothing. The cost
+is 17 flops and an error term rounded once (`p + e` equals `a * b` to
+`2**(2 - 2p)`, about 3.6e-15 for float32). The exact Veltkamp version, which
+relies on a select trick that is verified on XLA:CPU only, is an opt-in:
+`dwax.eft.set_two_prod_algorithm("veltkamp")`.
 
-```python
-def rounded(x):
-    return jnp.where(jnp.isnan(x), jnp.asarray(jnp.nan, x.dtype), x)
-```
+**Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
+when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
+seven digits under `jit`. Every constant or plain array entering a `DoubleWord`
+passes through `lax.optimization_barrier`, which XLA cannot see through. Pallas
+kernels lower the barrier as an identity, since their compilers run no such
+simplifier.
 
-This works today on XLA:CPU, but it is a workaround, not a guarantee. The test
-suite checks TwoSum and TwoProduct for exactness under `jit` on every component
-dtype; run it on each new backend (GPU, TPU, Metal) before trusting results
-there. A real fix would be an XLA option to disable contraction, or a `lax.fma`
-primitive, which would also make TwoProduct a single instruction.
+**Excess precision.** XLA:GPU removes a `float64 -> float32 -> float64` round
+trip, so splitting a traced float64 into `(hi, lo)` gave `lo = 0`. A barrier on
+`hi` keeps the round trip.
+
+**Fast math** reassociates freely and defeats all of this; see the end of this
+page.
 
 ## A `DoubleWord` reports its component dtype
 

@@ -2,16 +2,33 @@
 """Error-free transformations on floating-point arrays."""
 
 __all__ = (
+    "TwoProdAlgorithm",
     "fast_two_sum",
+    "get_two_prod_algorithm",
     "rounded",
+    "set_two_prod_algorithm",
     "split",
+    "split_bits",
     "splitter",
     "two_prod",
+    "two_prod_algorithm",
+    "two_prod_split",
+    "two_prod_veltkamp",
     "two_sum",
 )
 
+import contextlib
+from collections.abc import Iterator
+from typing import Any, Literal, TypeAlias
+
 import jax.numpy as jnp
+import numpy as np
+from jax import lax
 from jaxtyping import Array
+
+TwoProdAlgorithm: TypeAlias = Literal["split", "veltkamp"]
+_two_prod_algorithm: TwoProdAlgorithm = "split"
+_UINT = {2: jnp.uint16, 4: jnp.uint32, 8: jnp.uint64}
 
 
 def splitter(dtype: "jnp.dtype | type", /) -> float:
@@ -114,20 +131,83 @@ def split(a: Array, /) -> tuple[Array, Array]:
     return jnp.where(big, hi * up, hi), jnp.where(big, lo * up, lo)
 
 
-def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
-    """Return ``(p, e)`` with ``p = fl(a * b)`` and ``p + e == a * b`` exactly.
+def split_bits(a: Any, /) -> tuple[Any, Any]:
+    """Split `a` into ``(hi, lo)`` by truncating its significand.
 
-    Dekker's TwoProduct, which needs no FMA: 17 flops. Exact unless the
-    product overflows (then ``e`` is not finite) or the error term underflows,
-    which for narrow formats such as float16 happens already for moderately
-    small inputs.
+    ``hi`` keeps the top ``p // 2`` bits of the ``p``-bit significand (for
+    float32, the top 12 of 24) and ``lo = a - hi`` is exact. It is a bit mask,
+    not a multiply, so no compiler can fuse it into an FMA, and it cannot
+    overflow. Products of halves are exact for float32 and bfloat16; for
+    float16 and float64 the ``lo * lo`` product carries one rounding of
+    relative size ``2**-p``, far below the double-word error bound.
 
     Examples
     --------
     >>> import jax.numpy as jnp
-    >>> from dwax.eft import two_prod
+    >>> from dwax.eft import split_bits
+    >>> hi, lo = split_bits(jnp.float32(1 / 3))
+    >>> bool(hi + lo == jnp.float32(1 / 3))
+    True
+
+    """
+    if not isinstance(a, np.ndarray | np.generic):
+        a = jnp.asarray(a)
+    fi = jnp.finfo(a.dtype)
+    p = fi.nmant + 1
+    nclear = fi.nmant - p // 2 + 1
+    bits = a.dtype.itemsize * 8
+    mask = ((1 << bits) - 1) ^ ((1 << nclear) - 1)
+    uint = _UINT[a.dtype.itemsize]
+    if isinstance(a, np.ndarray | np.generic):  # concrete: stay in NumPy
+        un = np.dtype(uint)
+        h: Any = (np.asarray(a).view(un) & un.type(mask)).view(a.dtype)[()]
+    else:
+        h = lax.bitcast_convert_type(
+            lax.bitcast_convert_type(a, uint) & jnp.asarray(mask, uint), a.dtype
+        )
+    return h, a - h
+
+
+def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
+    """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to ``2**(2 - 2p)``.
+
+    Built only from exact partial products of `split_bits` halves, summed with
+    TwoSum: no rounded product ever enters an addition, so FMA contraction
+    (LLVM on CPU, NVIDIA GPUs and Triton) or a fast-math compiler fusing a
+    multiply into an add cannot change the result. ``e`` is rounded once, so
+    the pair is accurate rather than exact; 17 flops. This is the default.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import two_prod_split
     >>> a = jnp.float32(1 + 2**-20)
-    >>> p, e = two_prod(a, a)
+    >>> p, e = two_prod_split(a, a)
+    >>> float(p) + float(e) == float(a) ** 2
+    True
+
+    """
+    ah, al = split_bits(a)
+    bh, bl = split_bits(b)
+    m, me = two_sum(ah * bl, al * bh)
+    p, pe = fast_two_sum(ah * bh, m)
+    return p, pe + (me + al * bl)
+
+
+def two_prod_veltkamp(a: Array, b: Array, /) -> tuple[Array, Array]:
+    """Return ``(p, e)`` with ``p = fl(a * b)`` and ``p + e == a * b`` exactly.
+
+    Dekker's TwoProduct with Veltkamp splitting: exact unless the product
+    overflows or the error term underflows. It relies on `rounded` to stop FMA
+    contraction, which is verified on XLA:CPU only. Opt in with
+    ``set_two_prod_algorithm("veltkamp")`` on a backend you have checked.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import two_prod_veltkamp
+    >>> a = jnp.float32(1 + 2**-20)
+    >>> p, e = two_prod_veltkamp(a, a)
     >>> float(p) + float(e) == float(a) ** 2
     True
 
@@ -137,3 +217,52 @@ def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     bh, bl = split(b)
     e = ((ah * bh - p) + ah * bl + al * bh) + al * bl
     return p, e
+
+
+def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
+    """Return ``(p, e)`` with ``p + e`` equal to ``a * b``.
+
+    Uses the algorithm chosen with `set_two_prod_algorithm`: `two_prod_split`
+    by default (FMA-proof, accurate to ``2**(2 - 2p)``), or
+    `two_prod_veltkamp` (exact, needs a compiler that does not contract).
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import two_prod
+    >>> p, e = two_prod(jnp.float32(3.0), jnp.float32(1 / 3))
+    >>> abs(float(p) + float(e) - 3 * float(jnp.float32(1 / 3))) < 1e-14
+    True
+
+    """
+    if _two_prod_algorithm == "veltkamp":
+        return two_prod_veltkamp(a, b)
+    return two_prod_split(a, b)
+
+
+def set_two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> None:
+    """Choose how products are made exact: ``"split"`` or ``"veltkamp"``.
+
+    The choice is read when a function is traced, so re-trace after changing it.
+    """
+    global _two_prod_algorithm  # noqa: PLW0603  # pylint: disable=global-statement
+    if algorithm not in ("split", "veltkamp"):
+        msg = f"unknown two_prod algorithm {algorithm!r}"
+        raise ValueError(msg)
+    _two_prod_algorithm = algorithm
+
+
+def get_two_prod_algorithm() -> TwoProdAlgorithm:
+    """Return the current `two_prod` algorithm."""
+    return _two_prod_algorithm
+
+
+@contextlib.contextmanager
+def two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> Iterator[None]:
+    """Use `algorithm` inside a ``with`` block."""
+    old = _two_prod_algorithm
+    set_two_prod_algorithm(algorithm)
+    try:
+        yield
+    finally:
+        set_two_prod_algorithm(old)
