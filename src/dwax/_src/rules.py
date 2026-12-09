@@ -160,8 +160,24 @@ for _prim, _op in [
     (lax.abs_p, "abs"),
     (lax.sign_p, "sign"),
     (lax.sqrt_p, "sqrt"),
+    (lax.exp_p, "exp"),
+    (lax.expm1_p, "expm1"),
+    (lax.log_p, "log"),
+    (lax.log1p_p, "log1p"),
+    (lax.sin_p, "sin"),
+    (lax.cos_p, "cos"),
+    (lax.floor_p, "floor"),
 ]:
     _register_nary(_prim, 1, lambda x, _op=_op: prims.elementwise(_op, x))
+
+_register_nary(
+    lax.ceil_p, 1, lambda x: prims.neg(prims.elementwise("floor", prims.neg(x)))
+)
+_register_nary(
+    lax.clamp_p,
+    3,
+    lambda lo, x, hi: prims.elementwise("min", prims.elementwise("max", x, lo), hi),
+)
 
 if hasattr(lax, "square_p"):
     _register_nary(lax.square_p, 1, lambda x: prims.mul(x, x))
