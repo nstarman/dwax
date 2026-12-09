@@ -96,8 +96,13 @@ def test_special_values_match_jax(f):
     with np.errstate(all="ignore"):
         got = np.asarray(jax.jit(quax.quaxify(f))(DoubleWord(x)).hi)
         want = np.asarray(f(x))
-    np.testing.assert_array_equal(got, want)
+    # Non-finite results and zeros match bit for bit (with their sign). Other
+    # finite results are the rounded double word, which can differ from the
+    # platform's float32 libm by an ulp (macOS's sin(1000), for one).
+    exact = ~np.isfinite(want) | (want == 0)
+    np.testing.assert_array_equal(got[exact], want[exact])
     np.testing.assert_array_equal(np.signbit(got), np.signbit(want))
+    np.testing.assert_allclose(got[~exact], want[~exact], rtol=3e-7)
 
 
 def test_floor_ceil_exact(dtype):
