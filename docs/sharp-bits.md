@@ -44,15 +44,15 @@ error term below the smallest normal number is lost. TwoProduct rescales a tiny
 operand (and the other one inversely) so its split survives; error terms of
 results that are themselves near the bottom of the range are still lost.
 
-**Fusion.** XLA's fusion inlines (recomputes) a producer into each consumer.
-A double-word operation is a wide graph with heavy reuse, so unfenced chains
-blow up: on XLA:CPU, a slice that read the graph of `exp` made the fusion
-emitter run one kernel for minutes. Each double-word operation therefore ends
-in a fence, so it is one fusion. `lax.optimization_barrier` fences on
-accelerators, but XLA:CPU expands barriers before fusion, so there the fence is
-a conditional that XLA cannot fuse across or simplify away (it branches on
-whether `hi[0]` is NaN, and both branches return the pair unchanged). Inside
-Pallas kernels the fence is an identity.
+**Fusion.** XLA's fusion inlines (recomputes) a producer into each consumer. A
+double-word operation is a wide graph with heavy reuse, so unfenced chains blow
+up: on XLA:CPU, a slice that read the graph of `exp` made the fusion emitter run
+one kernel for minutes. Each double-word operation therefore ends in a fence, so
+it is one fusion. `lax.optimization_barrier` fences on accelerators, but XLA:CPU
+expands barriers before fusion, so there the fence is a conditional that XLA
+cannot fuse across or simplify away (it branches on whether `hi[0]` is NaN, and
+both branches return the pair unchanged). Inside Pallas kernels the fence is an
+identity.
 
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.
@@ -98,10 +98,10 @@ help for well-scaled data on hardware with no float32.
 transcendental needs its own double-word algorithm (argument reduction plus a
 polynomial or Newton step, as in the QD library). `exp`, `expm1`, `log`,
 `log1p`, `sin` and `cos` have one, accurate to a few `u²` (about `1e-14`
-relative for float32 components, `1e-31` for float64) on well-scaled
-arguments. The reductions lose accuracy for huge arguments: `sin` and `cos`
-beyond about `2**(p/2)` (4096 for float32 components), where `k pi/2` is no
-longer exact in three words.
+relative for float32 components, `1e-31` for float64) on well-scaled arguments.
+The reductions lose accuracy for huge arguments: `sin` and `cos` beyond about
+`2**(p/2)` (4096 for float32 components), where `k pi/2` is no longer exact in
+three words.
 
 ## Cost
 

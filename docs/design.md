@@ -64,8 +64,8 @@ a `DoubleWord` reports the component dtype and its shape.
 The hijax primitives are few and general:
 
 - `Elementwise(op)`: arithmetic, `sqrt`, `abs`, `sign`, `max`/`min`, integer
-  powers, and the elementary functions. Its derivative rules are written in double-word arithmetic, so a
-  gradient is as accurate as a value.
+  powers, and the elementary functions. Its derivative rules are written in
+  double-word arithmetic, so a gradient is as accurate as a value.
 - `Compare(op)`: the six comparisons, returning `bool`.
 - `Linear(prim)`: any structural primitive (reshape, transpose, slice, pad,
   concatenate, `where`, ...), applied to `hi` and `lo` separately. Its transpose
@@ -98,14 +98,14 @@ Muller and Popescu (2017), with relative error bounds of about `3u²` and `7u²`
 (the no-FMA multiply; about `4u²` more with the default TwoProduct) for unit
 roundoff `u` of the component dtype. Division is long division with two
 correction steps; `sqrt` is one Newton step from the component-precision root.
-`exp` and `expm1` reduce by `k ln 2` (Cody-Waite, `ln 2` as three words),
-scale by a further power of two, sum a Taylor series and square back; `log` and
+`exp` and `expm1` reduce by `k ln 2` (Cody-Waite, `ln 2` as three words), scale
+by a further power of two, sum a Taylor series and square back; `log` and
 `log1p` take the component-precision logarithm `x0` and correct it with
-`log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce by
-`k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are computed
-exactly at trace time. Sums use a balanced tree of double-word additions, so error grows like
-`log2(n) u²`. `dot_general` forms exact products in blocks along the
-contraction, sums each block pairwise, and accumulates the blocks in
+`log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
+by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are computed
+exactly at trace time. Sums use a balanced tree of double-word additions, so
+error grows like `log2(n) u²`. `dot_general` forms exact products in blocks
+along the contraction, sums each block pairwise, and accumulates the blocks in
 double-word, so memory stays bounded.
 
 Special values follow IEEE semantics on `hi`: where the plain

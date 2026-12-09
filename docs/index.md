@@ -86,9 +86,8 @@ x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 10, dtype=np.longdouble), jnp.fl
 
 Not yet supported: other transcendental functions (`tan`, `tanh`, `pow` with a
 non-integer exponent, ...; each needs its own double-word algorithm),
-`reduce_max`/`argmax` (so `jnp.max`),
-`cumsum`, indexing with arrays (gather/scatter), `jax.checkpoint`, and
-`jacfwd`/`jacrev`/`hessian`.
+`reduce_max`/`argmax` (so `jnp.max`), `cumsum`, indexing with arrays
+(gather/scatter), `jax.checkpoint`, and `jacfwd`/`jacrev`/`hessian`.
 
 `vmap` outside `quaxify` needs to be told how the double-word type is mapped:
 `jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)`.
