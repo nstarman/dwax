@@ -8,7 +8,6 @@ primitive, and wraps the result back up. Importing this module registers them.
 
 import importlib
 import math
-from collections.abc import Callable
 from typing import Any
 
 import jax
@@ -71,32 +70,6 @@ def _lift_all(*xs: Operand) -> list[DW]:
     return [_lift(x, dtype, shape) for x in xs]
 
 
-def _register_nary(prim: Primitive, arity: int, fn: Callable[..., Any]) -> None:
-    """Register `fn(*leaves)` on every operand combination with a DoubleWord."""
-    for mask in range(1, 2**arity):
-        types = [DoubleWord if (mask >> i) & 1 else ArrayLike for i in range(arity)]
-
-        def rule(*args: Any, **params: Any) -> Any:
-            out = fn(*_lift_all(*args))
-            return DoubleWord(out) if isinstance(out, DW) else out
-
-        quax.register(prim)(_with_signature(rule, prim, types))
-
-
-def _with_signature(rule: Any, prim: Primitive, types: list[Any]) -> Any:
-    import inspect  # noqa: PLC0415
-
-    params = [
-        inspect.Parameter(f"x{i}", inspect.Parameter.POSITIONAL_ONLY, annotation=t)
-        for i, t in enumerate(types)
-    ]
-    params.append(inspect.Parameter("params", inspect.Parameter.VAR_KEYWORD))
-    rule.__signature__ = inspect.Signature(params)
-    names = "_".join("dw" if t is DoubleWord else "array" for t in types)
-    rule.__name__ = rule.__qualname__ = f"{prim.name}_{names}"
-    return rule
-
-
 # ---------------------------------------------------------------------------
 # Arithmetic and comparisons
 
@@ -108,10 +81,12 @@ for _prim, _op in [
     (lax.max_p, "max"),
     (lax.min_p, "min"),
 ]:
-    _register_nary(_prim, 2, lambda x, y, _op=_op: prims.elementwise(_op, x, y))
+    quax.register(_prim, unwrap=DoubleWord)(
+        lambda x, y, _op=_op: prims.elementwise(_op, x, y)
+    )
 
 if _add_any_p is not None:
-    _register_nary(_add_any_p, 2, prims.add)
+    quax.register(_add_any_p, unwrap=DoubleWord)(lambda x, y: prims.add(x, y))  # noqa: PLW0108  (names the 2 operands)
 
 for _prim, _op in [
     (lax.lt_p, "lt"),
@@ -121,7 +96,9 @@ for _prim, _op in [
     (lax.eq_p, "eq"),
     (lax.ne_p, "ne"),
 ]:
-    _register_nary(_prim, 2, lambda x, y, _op=_op: prims.compare(_op, x, y))
+    quax.register(_prim, unwrap=DoubleWord)(
+        lambda x, y, _op=_op: prims.compare(_op, x, y)
+    )
 
 for _prim, _op in [
     (lax.neg_p, "neg"),
@@ -129,15 +106,17 @@ for _prim, _op in [
     (lax.sign_p, "sign"),
     (lax.sqrt_p, "sqrt"),
 ]:
-    _register_nary(_prim, 1, lambda x, _op=_op: prims.elementwise(_op, x))
+    quax.register(_prim, unwrap=DoubleWord)(
+        lambda x, _op=_op: prims.elementwise(_op, x)
+    )
 
 if hasattr(lax, "square_p"):
-    _register_nary(lax.square_p, 1, lambda x: prims.mul(x, x))
+    quax.register(lax.square_p, unwrap=DoubleWord)(lambda x: prims.mul(x, x))
 
 
 @quax.register(lax.integer_pow_p)
-def _(x: DoubleWord, /, *, y: int) -> DoubleWord:
-    return DoubleWord(prims.integer_pow(x.leaf, y))
+def integer_pow_dw(x: DW, /, *, y: int) -> DW:
+    return prims.integer_pow(x, y)
 
 
 @quax.register(lax.is_finite_p)
@@ -150,8 +129,8 @@ def _(x: DoubleWord, /) -> Array:
 
 
 @quax.register(lax.reduce_sum_p)
-def _(x: DoubleWord, /, *, axes: tuple[int, ...], **params: Any) -> DoubleWord:
-    return DoubleWord(prims.reduce_sum(x.leaf, tuple(axes)))
+def reduce_sum_dw(x: DW, /, *, axes: tuple[int, ...]) -> DW:
+    return prims.reduce_sum(x, tuple(axes))
 
 
 def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
@@ -179,20 +158,12 @@ def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
     return DoubleWord(out)
 
 
-for _types in (
-    [DoubleWord, DoubleWord],
-    [DoubleWord, ArrayLike],
-    [ArrayLike, DoubleWord],
-):
-
-    def _dot_rule(
-        lhs: Any, rhs: Any, /, *, dimension_numbers: Any, **params: Any
-    ) -> DoubleWord:
-        return _dot(lhs, rhs, dimension_numbers)
-
-    quax.register(lax.dot_general_p)(
-        _with_signature(_dot_rule, lax.dot_general_p, _types)
-    )
+@quax.register(lax.dot_general_p)
+def dot_general_dw(
+    lhs: Operand, rhs: Operand, /, *, dimension_numbers: Any, **params: Any
+) -> DoubleWord:
+    # `quax.register` expands the unions and skips the array-array case.
+    return _dot(lhs, rhs, dimension_numbers)
 
 
 # ---------------------------------------------------------------------------
@@ -200,9 +171,9 @@ for _types in (
 
 
 def _linear_unary(prim: Primitive) -> None:
-    @quax.register(prim)
-    def _(x: DoubleWord, /, **params: Any) -> DoubleWord:
-        return DoubleWord(prims.linear(prim, x.leaf, **params))
+    quax.register(prim, unwrap=DoubleWord)(
+        lambda x, **params: prims.linear(prim, x, **params)
+    )
 
 
 for _prim in (

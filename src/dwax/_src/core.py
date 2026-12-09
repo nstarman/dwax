@@ -50,7 +50,21 @@ class DoubleWord(HiValue):
 
     """
 
-    leaf: Any
+    leaf: DW
+    """The hijax value. Declaring its type lets `quax.register` recognise rules
+    written against `DW` and unwrap `DoubleWord` operands."""
+
+    @classmethod
+    def unwrap_operands(cls, args: tuple[Any, ...], /) -> list[Any]:
+        """Lift every operand to a `DW` leaf of one dtype and shape.
+
+        Used by rules registered with ``quax.register(prim, unwrap=DoubleWord)``:
+        a plain array becomes a double-word number (``lo = 0``, or the bits a
+        wider float carries), and scalars are broadcast.
+        """
+        from .rules import _lift_all  # noqa: PLC0415  (rules imports core)
+
+        return _lift_all(*args)
 
     def __init__(  # pylint: disable=super-init-not-called
         self, hi: Any, lo: ArrayLike | None = None
