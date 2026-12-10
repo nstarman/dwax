@@ -16,6 +16,7 @@ True
 """
 
 __all__ = (
+    "DoubleInt",
     "DoubleWord",
     "MAPPED",
     "KernelMode",
@@ -29,8 +30,12 @@ import os as _os
 import warnings as _warnings
 
 from . import eft
-from ._src import rules as _rules  # noqa: F401  # registers the quax rules
+from ._src import (
+    int_rules as _int_rules,  # noqa: F401  # registers the rules
+    rules as _rules,  # noqa: F401  # registers the quax rules
+)
 from ._src.core import DoubleWord
+from ._src.dint import DoubleInt
 from ._src.hitype import DWSpec as _DWSpec
 from ._src.kernels import KernelMode, get_kernel_mode, kernel_mode, set_kernel_mode
 from ._version import version as __version__  # noqa: F401

@@ -121,6 +121,44 @@ where the name comes from: the same type could host other algorithm families
 (for example, FMA-based TwoProduct where an FMA primitive is available, or
 sloppy-but-faster addition) behind the same interface.
 
+## Integers
+
+`DoubleInt` is the integer counterpart: the two's-complement integer
+`hi * 2**N + lo` of width `2N`, with `hi` a signed and `lo` an unsigned `N`-bit
+word. Two int32 words make an int64 for code that has to run with
+`jax_enable_x64` off, or where 64-bit integers are slow or missing.
+
+Integer arithmetic is exact, so most of what shapes `DoubleWord` does not apply.
+There is no error term for a compiler to fold away, and nothing to fence:
+XLA's simplifier only applies identities that hold for wrapping integers. And
+integers have no derivatives, which was the main reason for the hijax type. So
+`DoubleInt` is a plain quax value, a pytree of its two words: it needs no
+mapping spec for `vmap` and works through `scan`, `cond` and `while_loop` like
+any pytree. It does not appear in jaxprs as a type of its own.
+
+The algorithms are the schoolbook ones, all on the unsigned view of the words,
+where XLA's integer arithmetic wraps by definition:
+
+- **Add and subtract** carry (or borrow) by an unsigned comparison of the low
+  words: `lo = a.lo + b.lo` carried iff `lo < a.lo`.
+- **Multiply** forms the full `2N`-bit product of the low words from `N/2`-bit
+  halves (four partial products, each fitting in `N` bits), then adds the two
+  cross products `a.hi * b.lo + a.lo * b.hi` to the high word, modulo `2**N`.
+- **Divide** is restoring long division of the magnitudes, one quotient bit per
+  step for `2N` steps in a `fori_loop`, then the signs. It follows XLA at the
+  edges: `x / 0 == -1`, `x % 0 == x`, and `min / -1` wraps to `min`.
+- **Compare** is lexicographic: signed `hi`, then unsigned `lo`. Sorting sorts
+  by those two keys.
+- **Shifts** move bits across the word boundary, with amounts of `2N` or more
+  giving `0` (or the sign, for an arithmetic right shift), as XLA does.
+- **Reductions** use `lax.reduce` over both words at once, with the pair
+  operation as the reducer, so sums wrap exactly as an int64 sum would.
+
+Conversions to a float go through four `N/2`-bit limbs, each exact in the
+float, summed in double-word arithmetic, so an int64 becomes a float32
+`DoubleWord` accurate to about `2**-48`, exactly when it fits in 48 bits.
+`DoubleInt.from_doubleword` goes back exactly (truncating or flooring).
+
 ## References
 
 - T. J. Dekker, "A floating-point technique for extending the available

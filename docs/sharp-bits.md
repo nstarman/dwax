@@ -81,6 +81,38 @@ A float32 `DoubleWord` combined with a float64 `DoubleWord` gives a float64
 `DoubleWord`. A plain array combined with a `DoubleWord` is split into the
 `DoubleWord`'s components, keeping any extra precision it has.
 
+## Double-word integers
+
+**The dtype it reports.** An int32-word `DoubleInt` reports int64 with
+`jax_enable_x64` on. With it off JAX has no int64, so it reports int32, as a
+float32 `DoubleWord` reports float32. Then `x.astype(jnp.int32)` is a no-op
+(it stays a `DoubleInt`; use `x.lo`, bit-cast, for the low word), and a Python
+integer constant in `x + c` must fit in an int32 before dwax sees it. Build wide
+constants with `DoubleInt.from_numpy`.
+
+**`jnp` widens small integers.** int8 and int16 words report int16 and int32.
+`jnp.sum` and `jnp.prod` widen those to the default integer, which turns the
+`DoubleInt` into a plain array first. Pass `dtype=x.dtype` to keep it.
+
+**Converting to float.** With x64 off, `astype(jnp.float32)` (and so mixed
+integer and float arithmetic, which `jnp` does by converting the integer) gives
+a `DoubleWord` accurate to about `2**-48`: the float64 stand-in for the int64
+stand-in. With x64 on it gives a float64. A `DoubleWord` converted with
+`astype(int)` still rounds to a plain integer; use `DoubleInt.from_doubleword`
+for the full width.
+
+**Cost.** Addition and comparisons are a handful of word operations;
+multiplication about a dozen. Division and remainder are `2N` (64) sequential
+steps of long division, so they are far slower than a native division.
+`dot_general` forms every product at once, `(B, M, K, N)` of them, so its memory
+grows with the contracted size: fine for index arithmetic, not for large integer
+matrix products.
+
+**Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`, ...)
+and the `lax` integer primitives not listed in the
+[overview](index.md#double-word-integers). Each raises rather than truncating to
+a word.
+
 ## Range is the component dtype's
 
 Double-word extends precision, not range. The exponent is the component dtype's,

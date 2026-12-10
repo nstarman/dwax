@@ -93,6 +93,29 @@ non-integer exponent, ...; each needs its own double-word algorithm),
 `jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)`.
 Inside `quaxify`, ordinary axes work.
 
+## Double-word integers
+
+`dwax.DoubleInt` does the same for integers: two int32 words, a signed `hi` and
+an unsigned `lo`, make an int64 `hi * 2**32 + lo` that works with
+`jax_enable_x64` off and on hardware without 64-bit integers. Arithmetic is
+exact and wraps like any int64.
+
+```python
+x = dwax.DoubleInt.from_numpy(np.array([2**40, -3, 7]))  # int32 words
+y = jax.jit(quax.quaxify(lambda x: (x * 3 + 1) // 2))(x)
+y.to_numpy()  # array([1649267441664, -4, 11])
+```
+
+It supports `+ - * // %`, `lax.div`/`lax.rem`, integer powers, `abs`, `sign`,
+`maximum`/`minimum`, `clip`, comparisons, the bitwise operations and shifts,
+`population_count` and `clz`; `sum`, `prod`, `max`, `min`, `argmax`, `argmin`,
+the cumulative reductions, `sort`/`argsort` and `dot_general`; the structural
+operations above plus array indexing (gather) and `.at[].set` (scatter); and
+`astype`. With x64 off, `astype(jnp.float32)` gives a `DoubleWord`, the float64
+stand-in, so `x * 0.5` stays accurate. Words of int8, int16 and int64 (an
+int128, with x64) work the same way. See
+[the sharp bits](sharp-bits.md#double-word-integers).
+
 ## Next
 
 - [Design](design.md): why this is a `quax` value around a hijax type rather

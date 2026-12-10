@@ -76,6 +76,10 @@ components, Mosaic on TPU). See
 [the sharp bits](https://nstarman.github.io/dwax/sharp-bits/) before relying on
 it.
 
+`dwax.DoubleInt` is the integer counterpart: two int32 words as an int64 that
+works with `jax_enable_x64` off, with exact wrapping arithmetic, division,
+bitwise operations and shifts, comparisons, reductions, sorting and indexing.
+
 ## Citation
 
 If you use `dwax` in your work, please cite the repository.

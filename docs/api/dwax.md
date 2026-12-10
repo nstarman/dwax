@@ -8,6 +8,8 @@
 
 ::: dwax.DoubleWord
 
+::: dwax.DoubleInt
+
 ::: dwax.MAPPED
 
 ---
