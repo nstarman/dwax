@@ -132,3 +132,15 @@ def test_float16_well_scaled():
     out = jax.jit(quax.quaxify(lambda x, y: x * y + x))(x, y)
     ref = [a * b + a for a, b in zip(to_dec(x), to_dec(y))]
     assert max_rel_err(out, ref) < 2.0**-19  # ~22 bits, vs 11 for one float16
+
+
+def test_a_subclass_operand_does_not_set_the_result_type():
+    """Results are plain `DoubleWord`s, whatever the operand order."""
+
+    class Sub(DoubleWord):
+        pass
+
+    s, a = Sub(jnp.ones(3)), DoubleWord(jnp.ones(3))
+    mul = quax.quaxify(lambda x, y: x * y)
+    assert type(mul(s, a)) is DoubleWord
+    assert type(mul(a, s)) is DoubleWord

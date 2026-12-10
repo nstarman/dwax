@@ -24,7 +24,7 @@ dependencies = [
   "jax>=0.10.2",         # jax.experimental.hijax, as quax.experimental.hijax needs
   "jaxtyping>=0.3.3",
   "plum-dispatch>=2.10",
-  "quax",                # needs quax.experimental.hijax (unreleased); see [tool.uv.sources]
+  "quax>=0.5.0rc1",      # quax.register(..., unwrap=) and quax.experimental.hijax
 ]
 description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"
 dynamic = ["version"]
@@ -109,12 +109,6 @@ constraint-dependencies = [
   "tornado>=6.5.7",
   'scipy>=1.16.1; python_version >= "3.14"',
 ]
-
-[tool.uv.sources]
-# `quax.experimental.hijax` is on quax's main branch but not yet released.
-# Drop this (and raise the floor above) once it is on PyPI.
-quax = { git = "https://github.com/nstarman/quax", branch = "main" }
-
 
 [tool.hatch]
 build.hooks.vcs.version-file = "src/dwax/_version.py"

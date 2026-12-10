@@ -294,3 +294,12 @@ def test_fence_transforms():
     t = jax.linear_transpose(lambda a, b: tuple(fence_p.bind(a, b)), h, lo)
     ct = t((jnp.ones(4), jnp.zeros(4)))
     np.testing.assert_array_equal(np.asarray(ct[0]), np.ones(4))
+
+
+def test_an_explicit_accuracy_hint_is_ignored():
+    """`accuracy=` does not apply to double-word arithmetic, as before `unwrap=`."""
+    x = DoubleWord(jnp.arange(4.0))
+    out = quax.quaxify(lambda a: jax.lax.exp(a, accuracy=jax.lax.AccuracyMode.HIGHEST))(
+        x
+    )
+    assert isinstance(out, DoubleWord)

@@ -61,7 +61,30 @@ class DoubleWord(HiValue):
 
     """
 
-    leaf: Any
+    leaf: DW
+    """The hijax value."""
+
+    @classmethod
+    def unwrap_operands(cls, args: tuple[Any, ...], /) -> list[Any]:
+        """Lift every operand to a `DW` leaf of one dtype and shape.
+
+        Used by rules registered with ``quax.register(prim, unwrap=DoubleWord)``:
+        a plain array becomes a double-word number (``lo = 0``, or the bits a
+        wider float carries), and scalars are broadcast.
+        """
+        from .rules import _lift_all  # noqa: PLC0415  (rules imports core)
+
+        return _lift_all(*args)
+
+    @classmethod
+    def wrap_result(cls, args: tuple[Any, ...], out: Any, /) -> Any:
+        """Wrap a `DW` result in a plain `DoubleWord`; return anything else as is.
+
+        Not a copy of an operand (quax's default), so a subclass operand does not
+        decide the result's type.
+        """
+        del args
+        return DoubleWord(out) if isinstance(out, DW) else out
 
     def __init__(  # pylint: disable=super-init-not-called
         self, hi: Any, lo: ArrayLike | None = None
