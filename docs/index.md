@@ -28,8 +28,8 @@ than plain float64, so there they only make sense as a test bed.
 pip install dwax
 ```
 
-`dwax` needs JAX 0.10.2 or newer, and a `quax` with `quax.experimental.hijax`
-(currently its `main` branch).
+`dwax` needs JAX 0.10.2 or newer, and `quax` 0.5.0rc1 or newer (for
+`quax.experimental.hijax` and `quax.register(..., unwrap=)`).
 
 ## Quick start
 
