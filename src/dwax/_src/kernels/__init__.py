@@ -21,4 +21,5 @@ __all__ = (
     "set_kernel_mode",
 )
 
+from . import barrier as _barrier  # noqa: F401  # registers kernel lowerings
 from .config import KernelMode, get_kernel_mode, kernel_mode, set_kernel_mode
