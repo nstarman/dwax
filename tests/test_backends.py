@@ -168,7 +168,7 @@ def test_kernel_interpret():
 
 
 # Newer JAX deprecates Pallas's Triton backend in favour of Mosaic GPU; it
-# still lowers, and dsfloat's users still run it.
+# still lowers and still has users.
 @pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
 def test_kernel_lowers_to_triton(monkeypatch):
     tr = pytest.importorskip("jax.experimental.pallas.triton")

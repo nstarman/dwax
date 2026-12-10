@@ -28,7 +28,9 @@ def _register_triton() -> None:
         ]
 
     rules: Any = getattr(tl, "triton_lowering_rules", None)
-    if isinstance(rules, dict):  # a private API: tolerate it moving
+    if not callable(getattr(tl, "_ensure_ir_value", None)):
+        return  # a private API: tolerate it moving
+    if isinstance(rules, dict):
         rules.setdefault(lax.optimization_barrier_p, rule)
 
 
@@ -45,7 +47,8 @@ def _register_mosaic_tpu() -> None:
     tables: Any = getattr(ml, "lowering_rules", None)
     if isinstance(tables, dict):  # a private API: tolerate it moving
         for rules in tables.values():
-            rules.setdefault(lax.optimization_barrier_p, rule)
+            if isinstance(rules, dict):
+                rules.setdefault(lax.optimization_barrier_p, rule)
 
 
 _register_triton()

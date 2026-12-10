@@ -137,6 +137,41 @@ def test_two_prod_split_tiny_operand(jit):
 
 
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_two_prod_split_near_max(any_dtype, jit):
+    # Found by an audit: rounded halves can exceed the operands, so the
+    # partial product of the high halves overflowed for a finite product.
+    rng = np.random.default_rng(5)
+    fi = jnp.finfo(any_dtype)
+    n = 4000
+    q = float(fi.max) * 2.0 ** rng.uniform(-4, 0, n)
+    a = np.sqrt(q) * 2.0 ** rng.uniform(-3, 3, n)
+    a, b = jnp.asarray(a, any_dtype), jnp.asarray(q / a, any_dtype)
+    p, e = (jax.jit(two_prod_split) if jit else two_prod_split)(a, b)
+    naive = np.asarray(a * b)
+    fin = np.isfinite(naive)
+    assert fin.sum() > n // 2
+    assert np.isfinite(np.asarray(p)[fin]).all()
+    assert np.isfinite(np.asarray(e)[fin]).all()
+    pick = np.flatnonzero(fin)[:300]
+    for x, y, r, f in zip(*(_frac(v[pick]) for v in (a, b, p, e)), strict=True):
+        assert abs(r + f - x * y) <= _bound(any_dtype) * abs(x * y)
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_two_prod_split_small_product(jit):
+    # Products too small for the partial products (but not for the result):
+    # computed scaled up, so p is still the rounded product.
+    rng = np.random.default_rng(6)
+    fi = jnp.finfo(jnp.float32)
+    n = 4000
+    q = float(fi.smallest_normal) * 2.0 ** rng.uniform(24, 48, n)
+    a = np.sqrt(q) * 2.0 ** rng.uniform(-8, 8, n)
+    a, b = jnp.asarray(a, jnp.float32), jnp.asarray(q / a, jnp.float32)
+    p, _ = (jax.jit(two_prod_split) if jit else two_prod_split)(a, b)
+    assert np.array_equal(np.asarray(p), np.asarray(a * b))
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
 def test_two_prod_split_special_values(jit):
     f = jax.jit(two_prod_split) if jit else two_prod_split
     a = jnp.asarray([np.inf, -np.inf, np.nan, -0.0, 3e38, 1e-30], jnp.float32)

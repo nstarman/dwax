@@ -17,12 +17,12 @@ arithmetic on the bits ([`split_bits`](api/eft.md)), so both halves fit in
 `p // 2` bits and the four partial products are exact for every float dtype, and
 sums them with TwoSum. An FMA on an exact product changes nothing. The cost is
 about 24 flops and an error term rounded at most twice: `p + e` equals `a * b`
-to `2**(1 - 2p)` (about 7e-15 for float32; no error at all turned up in an
-exhaustive float16 check). The exact Veltkamp version, which relies on a select
-trick that is verified on XLA:CPU only, is an opt-in:
-`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton
-kernels, which contract multiply-adds by default. The choice is part of JAX's
-cache keys, so jitted functions re-trace when it changes.
+to `2**(1 - 2p)` (about 7e-15 for float32). Operands are rescaled by powers of
+two where a partial product would otherwise overflow or flush to zero. The exact
+Veltkamp version, which relies on a select trick that is verified on XLA:CPU
+only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
+inside Triton kernels, which contract multiply-adds by default. The choice is
+part of JAX's cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
@@ -71,8 +71,9 @@ promote float32: the `DoubleWord` is widened to a plain float64 array
 Double-word extends precision, not range. The exponent is the component dtype's,
 so float32 pairs overflow past ~3e38, and `lo` underflows long before `hi` does:
 below about 1e-31 for float32 pairs, `lo` is lost and precision falls back to
-float32. XLA flushes subnormals to zero on CPU as well as on GPU and TPU, so
-there is no gradual underflow to soften this.
+float32 (products are still rounded correctly down to the float32 normal range).
+XLA flushes subnormals to zero on CPU as well as on GPU and TPU, so there is no
+gradual underflow to soften this.
 
 This is why float16 pairs are rarely useful. Float16's normal range starts at
 6e-5, so the error term of a product underflows once the operands are much below

@@ -104,8 +104,8 @@ def sub(x: Pair, y: Pair) -> Pair:
 def mul(x: Pair, y: Pair) -> Pair:
     """``x * y``: DWTimesDW1 (no FMA), relative error <= 7u^2.
 
-    With the default FMA-proof `two_prod`, whose error term is rounded once,
-    the bound grows by about ``4u^2``.
+    With the default FMA-proof `two_prod`, whose error term is rounded at most
+    twice, the bound grows by about ``4u^2``.
     """
     p, e = two_prod(x.hi, y.hi)
     e = e + (x.hi * y.lo + x.lo * y.hi)

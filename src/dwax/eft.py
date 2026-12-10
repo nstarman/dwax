@@ -2,8 +2,10 @@
 """Error-free transformations on floating-point arrays.
 
 These are the building blocks of float-float arithmetic. Each returns a pair
-``(r, e)`` where ``r`` is the rounded result and ``e`` is the exact
-rounding error, so that ``r + e`` equals the true result exactly.
+``(r, e)`` with ``r + e`` equal to the true result. `two_sum`,
+`fast_two_sum` and `two_prod_veltkamp` are exact (``r`` is the rounded result
+and ``e`` its rounding error); the default `two_prod`, `two_prod_split`, is
+accurate to ``2**(1 - 2p)`` relative, and immune to FMA contraction.
 
 They work for any IEEE binary float dtype (bfloat16, float16, float32,
 float64). They are exact only under round-to-nearest arithmetic with no

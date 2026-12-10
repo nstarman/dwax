@@ -198,7 +198,7 @@ def split_bits(a: Any, /) -> tuple[Any, Any]:
 
 
 def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
-    """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to about ``2**-2p``.
+    """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to ``2**(1 - 2p)``.
 
     Built only from exact partial products of `split_bits` halves, summed with
     TwoSum: no rounded product ever enters an addition, so FMA contraction
@@ -208,8 +208,13 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. 24 flops. This is the
     default.
 
-    An input too small for its split to survive flush-to-zero is scaled up by a
-    power of two and the other scaled down, which leaves the product unchanged.
+    Operands are scaled by powers of two, exactly, where flush-to-zero or
+    overflow would otherwise reach a partial product: an input too small for
+    its split is scaled up and the other down; a product below
+    ``2**(2p) * smallest_normal`` is computed scaled up and scaled back; and a
+    product within a factor 8 of the largest finite value is computed scaled
+    down by 4 and scaled back. A product that ends below ``smallest_normal``
+    still loses ``e`` (and some of ``p``) to underflow.
     Where the plain product is inf, NaN or zero, ``(fl(a * b), 0)`` is returned.
 
     Examples
@@ -225,19 +230,38 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     a, b = jnp.asarray(a), jnp.asarray(b)
     fi = jnp.finfo(a.dtype)
     k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
-    thr = jnp.asarray(float(fi.smallest_normal) * 2.0**k, a.dtype)
+    thr_f = float(fi.smallest_normal) * 2.0**k
+    thr = jnp.asarray(thr_f, a.dtype)
     up, down = jnp.asarray(2.0**k, a.dtype), jnp.asarray(2.0**-k, a.dtype)
+    one = jnp.ones_like(a)
+    naive = a * b  # only compared and selected, never added
+    q = jnp.abs(naive)
+    # An operand whose halves would flush to zero: scale it up, the other down.
     sa = (jnp.abs(a) < thr) & (jnp.abs(b) >= thr)
     sb = (jnp.abs(b) < thr) & (jnp.abs(a) >= thr)
     a_s = jnp.where(sa, a * up, jnp.where(sb, a * down, a))
     b_s = jnp.where(sb, b * up, jnp.where(sa, b * down, b))
-    ah, al = split_bits(a_s)
-    bh, bl = split_bits(b_s)
+    # A product whose partial products would flush to zero: scale the smaller
+    # operand up, and the result back down. A product near the top of the
+    # range, where rounded halves could overflow: scale the larger one down.
+    # (Narrow dtypes such as float16 have too little range for the full 2**k.)
+    top = float(fi.max) / 8
+    j = min(k, int(fi.maxexp) - 4 - int(fi.minexp) - k)  # 2**j * thr <= top
+    pup, pdown = jnp.asarray(2.0**j, a.dtype), jnp.asarray(2.0**-j, a.dtype)
+    small = q < thr
+    big = q >= jnp.asarray(top, a.dtype)
+    four, quarter = jnp.asarray(4.0, a.dtype), jnp.asarray(0.25, a.dtype)
+    a_le = jnp.abs(a_s) <= jnp.abs(b_s)
+    fa = jnp.where(small & a_le, pup, jnp.where(big & ~a_le, quarter, one))
+    fb = jnp.where(small & ~a_le, pup, jnp.where(big & a_le, quarter, one))
+    post = jnp.where(small, pdown, jnp.where(big, four, one))
+    ah, al = split_bits(a_s * fa)
+    bh, bl = split_bits(b_s * fb)
     m, me = two_sum(ah * bl, al * bh)
     p, pe = fast_two_sum(ah * bh, m)
     p, e = fast_two_sum(p, pe + (me + al * bl))
-    naive = a * b  # only selected, never added: contraction cannot reach it
-    ok = jnp.isfinite(naive) & (naive != 0)
+    p, e = p * post, e * post
+    ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
     return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))
 
 
