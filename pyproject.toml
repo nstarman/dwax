@@ -204,6 +204,11 @@ filterwarnings = [
 ]
 log_cli_level = "INFO"
 log_level = "INFO"
+markers = [
+  "gpu: needs an NVIDIA or AMD GPU (run on hardware; skipped elsewhere)",
+  "tpu: needs a TPU (skipped elsewhere)",
+  "metal: needs an Apple GPU through jax-graft (skipped elsewhere)",
+]
 minversion = "8.3"
 testpaths = ["src", "docs", "tests"]
 xfail_strict = true

@@ -1,30 +1,51 @@
 # Sharp bits
 
-## XLA contracts `a * b + c` into an FMA
+## Compilers rewrite floating-point code
 
-Error-free transformations need each product rounded to the component dtype
-before it is added or subtracted. XLA:CPU emits its fused kernels with LLVM's
-`contract` flag, so inside one `jax.jit` a rounded product that feeds an add can
-become a fused multiply-add. On x86, `jax.jit(lambda a, b, c: a * b + c)`
-disagrees with the unfused result in about 20% of elements, and an early
-prototype of this library lost seven digits on `x * x` under `jit` but not
-eagerly.
+Error-free transformations are exact only if evaluated as written. Three
+compiler rewrites break them, and `dwax` defends against each. The probes in
+`tests/test_backends.py` catch all three: run them on every new backend (GPU,
+TPU, Metal) before trusting results there.
 
-None of `lax.optimization_barrier`, `lax.reduce_precision`, or an int32 bitcast
-round trip survives XLA's optimisation. A data-dependent select does, so
-[`dwax.eft.rounded`](api/eft.md) wraps each product that is later subtracted
-back off:
+**FMA contraction.** LLVM (behind XLA:CPU, XLA:GPU and Triton) may fuse a
+rounded product into a following add or subtract. That breaks Dekker's
+TwoProduct, which subtracts the rounded product back off. On x86,
+`jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
+20% of elements. So by default `dwax.eft.two_prod` never lets a rounded product
+enter an addition: it rounds each operand to its top `p // 2` bits with integer
+arithmetic on the bits ([`split_bits`](api/eft.md)), so both halves fit in
+`p // 2` bits and the four partial products are exact for every float dtype, and
+sums them with TwoSum. An FMA on an exact product changes nothing. The cost is
+about 24 flops (plus the rescaling selects below, about 1.25× in all) and an
+error term rounded at most twice: `p + e` equals `a * b` to `2**(1 - 2p)` (about
+7e-15 for float32). Operands are rescaled by powers of two where a partial
+product would otherwise overflow or flush to zero. The exact Veltkamp version,
+which relies on a select trick that is verified on XLA:CPU only, is an opt-in:
+`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton
+kernels, which contract multiply-adds by default. The choice is part of JAX's
+cache keys, so jitted functions re-trace when it changes.
 
-```python
-def rounded(x):
-    return jnp.where(jnp.isnan(x), jnp.asarray(jnp.nan, x.dtype), x)
-```
+**Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
+when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
+seven digits under `jit`. Every constant or plain array entering a `DoubleWord`,
+and every double-word operand of an operation (which covers a `DoubleWord` built
+from constants inside `jit` or captured from outside it), passes through
+`lax.optimization_barrier`, which XLA cannot see through. Pallas kernels lower
+the barrier as an identity, since their compilers run no such simplifier.
+Importing `dwax` registers that identity for every Pallas Triton and Mosaic TPU
+kernel, not only dwax's.
 
-This works today on XLA:CPU, but it is a workaround, not a guarantee. The test
-suite checks TwoSum and TwoProduct for exactness under `jit` on every component
-dtype; run it on each new backend (GPU, TPU, Metal) before trusting results
-there. A real fix would be an XLA option to disable contraction, or a `lax.fma`
-primitive, which would also make TwoProduct a single instruction.
+**Excess precision.** XLA:GPU removes a `float64 -> float32 -> float64` round
+trip, so splitting a traced float64 into `(hi, lo)` gave `lo = 0`. A barrier on
+`hi` keeps the round trip.
+
+**Flush to zero.** XLA:CPU and GPUs flush subnormals to zero, so a split or an
+error term below the smallest normal number is lost. TwoProduct rescales a tiny
+operand (and the other one inversely) so its split survives; error terms of
+results that are themselves near the bottom of the range are still lost.
+
+**Fast math** reassociates freely and defeats all of this; see the end of this
+page.
 
 ## A `DoubleWord` reports its component dtype
 
@@ -51,8 +72,9 @@ promote float32: the `DoubleWord` is widened to a plain float64 array
 Double-word extends precision, not range. The exponent is the component dtype's,
 so float32 pairs overflow past ~3e38, and `lo` underflows long before `hi` does:
 below about 1e-31 for float32 pairs, `lo` is lost and precision falls back to
-float32. XLA flushes subnormals to zero on CPU as well as on GPU and TPU, so
-there is no gradual underflow to soften this.
+float32 (products are still rounded correctly down to the float32 normal range).
+XLA flushes subnormals to zero on CPU as well as on GPU and TPU, so there is no
+gradual underflow to soften this.
 
 This is why float16 pairs are rarely useful. Float16's normal range starts at
 6e-5, so the error term of a product underflows once the operands are much below

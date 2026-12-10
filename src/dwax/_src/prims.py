@@ -55,7 +55,11 @@ def _is_dw_ty(aval: Any) -> bool:
 
 
 def _pair(x: DW) -> ops.Pair:
-    return ops.Pair(x.hi, x.lo)
+    # A barrier on every double-word operand: a `DoubleWord` built from
+    # constants inside `jit`, or captured from outside it, is a constant to
+    # XLA, whose simplifier would fold ``(x + c) - c`` and zero TwoSum's error
+    # term. An identity inside Pallas kernels (see `kernels.barrier`).
+    return ops.Pair(*jax.lax.optimization_barrier((x.hi, x.lo)))
 
 
 def _dw(p: ops.Pair) -> DW:
