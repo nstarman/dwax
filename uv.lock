@@ -2433,8 +2433,8 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.4.1.dev99"
-source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#b38172a5f951f180863552726157a2a0496c84b4" }
+version = "0.4.1.dev100"
+source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#ef02724b7d23851f7478cc76b1b6530a2a5e29fe" }
 dependencies = [
     { name = "beartype" },
     { name = "equinox" },
