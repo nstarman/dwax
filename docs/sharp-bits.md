@@ -16,13 +16,14 @@ enter an addition: it rounds each operand to its top `p // 2` bits with integer
 arithmetic on the bits ([`split_bits`](api/eft.md)), so both halves fit in
 `p // 2` bits and the four partial products are exact for every float dtype, and
 sums them with TwoSum. An FMA on an exact product changes nothing. The cost is
-about 24 flops and an error term rounded at most twice: `p + e` equals `a * b`
-to `2**(1 - 2p)` (about 7e-15 for float32). Operands are rescaled by powers of
-two where a partial product would otherwise overflow or flush to zero. The exact
-Veltkamp version, which relies on a select trick that is verified on XLA:CPU
-only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
-inside Triton kernels, which contract multiply-adds by default. The choice is
-part of JAX's cache keys, so jitted functions re-trace when it changes.
+about 24 flops (plus the rescaling selects below, about 1.25× in all) and an
+error term rounded at most twice: `p + e` equals `a * b` to `2**(1 - 2p)` (about
+7e-15 for float32). Operands are rescaled by powers of two where a partial
+product would otherwise overflow or flush to zero. The exact Veltkamp version,
+which relies on a select trick that is verified on XLA:CPU only, is an opt-in:
+`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton
+kernels, which contract multiply-adds by default. The choice is part of JAX's
+cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost

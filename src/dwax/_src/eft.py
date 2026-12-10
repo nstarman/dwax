@@ -205,16 +205,19 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     (LLVM on CPU, NVIDIA GPUs and Triton) or a fast-math compiler fusing a
     multiply into an add cannot change the result. The pair is normalised
     (``p == fl(p + e)``) and accurate rather than exact: ``e`` carries two
-    roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. 24 flops. This is the
-    default.
+    roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. About 24 flops, plus
+    about 25 compares, selects and power-of-two multiplies for the rescaling
+    below. This is the default.
 
     Operands are scaled by powers of two, exactly, where flush-to-zero or
     overflow would otherwise reach a partial product: an input too small for
     its split is scaled up and the other down; a product below
     ``2**(2p) * smallest_normal`` is computed scaled up and scaled back; and a
     product within a factor 8 of the largest finite value is computed scaled
-    down by 4 and scaled back. A product that ends below ``smallest_normal``
-    still loses ``e`` (and some of ``p``) to underflow.
+    down by 4 and scaled back. In the normal range ``p`` is always
+    ``fl(a * b)``, but below ``2**(2p) * smallest_normal`` (about 3e-24 for
+    float32, 0.25 for float16) ``e`` is subnormal and is partly or wholly lost
+    to flush-to-zero, so the bound and normalisation no longer hold there.
     Where the plain product is inf, NaN or zero, ``(fl(a * b), 0)`` is returned.
 
     Examples
