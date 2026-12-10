@@ -61,6 +61,7 @@ def test_probe_two_prod_under_jit(square):
 
 def test_probe_traced_float64_split():
     # XLA:GPU's excess precision gave lo = 0 here (3e-8) without a barrier.
+    # XLA:CPU keeps the round trip anyway, so this only bites on a GPU.
     from dwax._src.rules import _split_plain  # noqa: PLC0415
 
     jax.config.update("jax_enable_x64", True)
@@ -95,6 +96,37 @@ def test_constants_survive_jit(name, fn, nargs):
     ref = to_dec(eager)
     assert max_rel_err(jitted, ref) < 1e-13, name
     np.testing.assert_array_equal(np.asarray(jitted.hi), np.asarray(eager.hi))
+
+
+_ONES = dwax.DoubleWord(jnp.ones(500, jnp.float32))
+
+
+@pytest.mark.parametrize(
+    "make",
+    [
+        lambda: dwax.DoubleWord(jnp.ones(500, jnp.float32)),
+        lambda: dwax.DoubleWord.from_numpy(np.ones(500)),
+        lambda: _ONES,  # captured from outside the jitted function
+    ],
+    ids=["built-in-jit", "from_numpy-in-jit", "captured"],
+)
+def test_doubleword_constants_survive_jit(make):
+    # A DoubleWord made of constants never passes `_lift`; it must still be
+    # hidden from XLA's simplifier.
+    u = random_dw(np.random.default_rng(3), 500, jnp.float32, 1e-3, 10.0)
+    f = quax.quaxify(lambda u, c: u / (c + u))
+    eager = f(u, make())
+    jitted = jax.jit(lambda u: f(u, make()))(u)
+    assert max_rel_err(jitted, to_dec(eager)) < 1e-13
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_infinite_constant_has_zero_lo(jit):
+    x = dwax.DoubleWord(jnp.asarray([1.0, -1.0], jnp.float32))
+    f = quax.quaxify(lambda x: jnp.concatenate([x, jnp.array([jnp.inf], jnp.float32)]))
+    y = (jax.jit(f) if jit else f)(x)
+    np.testing.assert_array_equal(np.asarray(y.lo), np.zeros(3, np.float32))
+    np.testing.assert_array_equal(y.to_numpy(), [1.0, -1.0, np.inf])
 
 
 # ---------------------------------------------------------------------------

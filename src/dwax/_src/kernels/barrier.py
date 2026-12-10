@@ -27,8 +27,9 @@ def _register_triton() -> None:
             for x, a in zip(args, ctx.avals_in, strict=True)
         ]
 
-    rules: Any = tl.triton_lowering_rules
-    rules.setdefault(lax.optimization_barrier_p, rule)
+    rules: Any = getattr(tl, "triton_lowering_rules", None)
+    if isinstance(rules, dict):  # a private API: tolerate it moving
+        rules.setdefault(lax.optimization_barrier_p, rule)
 
 
 def _register_mosaic_tpu() -> None:
@@ -41,8 +42,10 @@ def _register_mosaic_tpu() -> None:
         del ctx
         return list(args)
 
-    for rules in ml.lowering_rules.values():
-        rules.setdefault(lax.optimization_barrier_p, rule)
+    tables: Any = getattr(ml, "lowering_rules", None)
+    if isinstance(tables, dict):  # a private API: tolerate it moving
+        for rules in tables.values():
+            rules.setdefault(lax.optimization_barrier_p, rule)
 
 
 _register_triton()

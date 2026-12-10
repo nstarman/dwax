@@ -19,15 +19,26 @@ __all__ = (
 
 import contextlib
 from collections.abc import Iterator
-from typing import Any, Literal, TypeAlias
+from typing import Any, Literal, TypeAlias, cast
 
+import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import lax
+from jax._src import config as jax_config
 from jaxtyping import Array
 
 TwoProdAlgorithm: TypeAlias = Literal["split", "veltkamp"]
-_two_prod_algorithm: TwoProdAlgorithm = "split"
+# A JAX config state, so the choice is part of JAX's trace and jit cache keys:
+# changing it re-traces, and the context manager is thread-local.
+_ALGORITHM = jax_config.enum_state(
+    "dwax_two_prod_algorithm",
+    ["split", "veltkamp"],
+    "split",
+    "How dwax makes products error-free: 'split' (FMA-proof) or 'veltkamp'.",
+    include_in_jit_key=True,
+    include_in_trace_context=True,
+)
 _UINT = {2: jnp.uint16, 4: jnp.uint32, 8: jnp.uint64}
 
 
@@ -132,14 +143,17 @@ def split(a: Array, /) -> tuple[Array, Array]:
 
 
 def split_bits(a: Any, /) -> tuple[Any, Any]:
-    """Split `a` into ``(hi, lo)`` by truncating its significand.
+    """Split `a` into ``(hi, lo)``, ``a == hi + lo``, with short halves.
 
-    ``hi`` keeps the top ``p // 2`` bits of the ``p``-bit significand (for
-    float32, the top 12 of 24) and ``lo = a - hi`` is exact. It is a bit mask,
-    not a multiply, so no compiler can fuse it into an FMA, and it cannot
-    overflow. Products of halves are exact for float32 and bfloat16; for
-    float16 and float64 the ``lo * lo`` product carries one rounding of
-    relative size ``2**-p``, far below the double-word error bound.
+    ``hi`` is `a` rounded to its top ``p // 2`` significand bits (for float32,
+    12 of 24) and ``lo = a - hi`` is exact. Because ``hi`` is rounded to
+    nearest, ``|lo|`` is at most half a unit of ``hi``'s last bit and fits in
+    ``p // 2`` bits too, for odd ``p`` as well as even. So every product of
+    halves of two inputs has at most ``p`` bits and is exact. The rounding is
+    integer arithmetic on the bits, so no compiler can fuse it into an FMA, and
+    it cannot overflow: where rounding up would reach inf, ``hi`` is truncated
+    instead (``lo`` then has one more bit). Under flush-to-zero, ``lo`` of an
+    input below ``2**(p // 2)`` times the smallest normal is lost.
 
     Examples
     --------
@@ -150,32 +164,53 @@ def split_bits(a: Any, /) -> tuple[Any, Any]:
     True
 
     """
-    if not isinstance(a, np.ndarray | np.generic):
-        a = jnp.asarray(a)
+    concrete = isinstance(a, np.ndarray | np.generic)
+    a = cast("Any", a if concrete else jnp.asarray(a))
     fi = jnp.finfo(a.dtype)
     p = fi.nmant + 1
-    nclear = fi.nmant - p // 2 + 1
-    bits = a.dtype.itemsize * 8
-    mask = ((1 << bits) - 1) ^ ((1 << nclear) - 1)
+    nclear = p - p // 2
+    nbits = a.dtype.itemsize * 8
+    mask = ((1 << nbits) - 1) ^ ((1 << nclear) - 1)
+    half = 1 << (nclear - 1)
+    expmask = ((1 << (nbits - 1)) - 1) ^ ((1 << fi.nmant) - 1)
+    if a.dtype.itemsize not in _UINT:
+        msg = f"split_bits does not support {a.dtype}"
+        raise TypeError(msg)
     uint = _UINT[a.dtype.itemsize]
-    if isinstance(a, np.ndarray | np.generic):  # concrete: stay in NumPy
+    # Truncate instead where rounding up would reach the inf/NaN exponent, and
+    # for inf/NaN inputs.
+    if concrete:
         un = np.dtype(uint)
-        h: Any = (np.asarray(a).view(un) & un.type(mask)).view(a.dtype)[()]
+        bits: Any = np.asarray(a).view(un)
+        m, hf, em = un.type(mask), un.type(half), un.type(expmask)
+        up = (bits + hf) & m
+        trunc = ((up & em) == em) | ((bits & em) == em)
+        h: Any = np.where(trunc, bits & m, up).view(a.dtype)[()]
+        with np.errstate(invalid="ignore"):  # inf - inf: lo is NaN, as traced
+            return h, a - h
     else:
-        h = lax.bitcast_convert_type(
-            lax.bitcast_convert_type(a, uint) & jnp.asarray(mask, uint), a.dtype
-        )
+        bits = lax.bitcast_convert_type(a, uint)
+        m, hf, em = (jnp.asarray(v, uint) for v in (mask, half, expmask))
+        up = (bits + hf) & m
+        trunc = ((up & em) == em) | ((bits & em) == em)
+        h = lax.bitcast_convert_type(jnp.where(trunc, bits & m, up), a.dtype)
     return h, a - h
 
 
 def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
-    """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to ``2**(2 - 2p)``.
+    """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to about ``2**-2p``.
 
     Built only from exact partial products of `split_bits` halves, summed with
     TwoSum: no rounded product ever enters an addition, so FMA contraction
     (LLVM on CPU, NVIDIA GPUs and Triton) or a fast-math compiler fusing a
-    multiply into an add cannot change the result. ``e`` is rounded once, so
-    the pair is accurate rather than exact; 17 flops. This is the default.
+    multiply into an add cannot change the result. The pair is normalised
+    (``p == fl(p + e)``) and accurate rather than exact: ``e`` carries two
+    roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. 24 flops. This is the
+    default.
+
+    An input too small for its split to survive flush-to-zero is scaled up by a
+    power of two and the other scaled down, which leaves the product unchanged.
+    Where the plain product is inf, NaN or zero, ``(fl(a * b), 0)`` is returned.
 
     Examples
     --------
@@ -187,11 +222,23 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     True
 
     """
-    ah, al = split_bits(a)
-    bh, bl = split_bits(b)
+    a, b = jnp.asarray(a), jnp.asarray(b)
+    fi = jnp.finfo(a.dtype)
+    k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
+    thr = jnp.asarray(float(fi.smallest_normal) * 2.0**k, a.dtype)
+    up, down = jnp.asarray(2.0**k, a.dtype), jnp.asarray(2.0**-k, a.dtype)
+    sa = (jnp.abs(a) < thr) & (jnp.abs(b) >= thr)
+    sb = (jnp.abs(b) < thr) & (jnp.abs(a) >= thr)
+    a_s = jnp.where(sa, a * up, jnp.where(sb, a * down, a))
+    b_s = jnp.where(sb, b * up, jnp.where(sa, b * down, b))
+    ah, al = split_bits(a_s)
+    bh, bl = split_bits(b_s)
     m, me = two_sum(ah * bl, al * bh)
     p, pe = fast_two_sum(ah * bh, m)
-    return p, pe + (me + al * bl)
+    p, e = fast_two_sum(p, pe + (me + al * bl))
+    naive = a * b  # only selected, never added: contraction cannot reach it
+    ok = jnp.isfinite(naive) & (naive != 0)
+    return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))
 
 
 def two_prod_veltkamp(a: Array, b: Array, /) -> tuple[Array, Array]:
@@ -223,7 +270,7 @@ def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p + e`` equal to ``a * b``.
 
     Uses the algorithm chosen with `set_two_prod_algorithm`: `two_prod_split`
-    by default (FMA-proof, accurate to ``2**(2 - 2p)``), or
+    by default (FMA-proof, accurate to ``2**(1 - 2p)``), or
     `two_prod_veltkamp` (exact, needs a compiler that does not contract).
 
     Examples
@@ -235,34 +282,35 @@ def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     True
 
     """
-    if _two_prod_algorithm == "veltkamp":
+    if _ALGORITHM.value == "veltkamp":
         return two_prod_veltkamp(a, b)
     return two_prod_split(a, b)
+
+
+def _check(algorithm: str) -> None:
+    if algorithm not in ("split", "veltkamp"):
+        msg = f"unknown two_prod algorithm {algorithm!r}"
+        raise ValueError(msg)
 
 
 def set_two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> None:
     """Choose how products are made exact: ``"split"`` or ``"veltkamp"``.
 
-    The choice is read when a function is traced, so re-trace after changing it.
+    The choice is part of JAX's cache keys, so jitted functions re-trace when
+    it changes.
     """
-    global _two_prod_algorithm  # noqa: PLW0603  # pylint: disable=global-statement
-    if algorithm not in ("split", "veltkamp"):
-        msg = f"unknown two_prod algorithm {algorithm!r}"
-        raise ValueError(msg)
-    _two_prod_algorithm = algorithm
+    _check(algorithm)
+    jax.config.update("dwax_two_prod_algorithm", algorithm)
 
 
 def get_two_prod_algorithm() -> TwoProdAlgorithm:
     """Return the current `two_prod` algorithm."""
-    return _two_prod_algorithm
+    return _ALGORITHM.value
 
 
 @contextlib.contextmanager
 def two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> Iterator[None]:
-    """Use `algorithm` inside a ``with`` block."""
-    old = _two_prod_algorithm
-    set_two_prod_algorithm(algorithm)
-    try:
+    """Use `algorithm` inside a ``with`` block (in this thread only)."""
+    _check(algorithm)
+    with _ALGORITHM(algorithm):
         yield
-    finally:
-        set_two_prod_algorithm(old)

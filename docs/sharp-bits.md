@@ -12,24 +12,36 @@ rounded product into a following add or subtract. That breaks Dekker's
 TwoProduct, which subtracts the rounded product back off. On x86,
 `jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
 20% of elements. So by default `dwax.eft.two_prod` never lets a rounded product
-enter an addition: it splits each operand with a bit mask
-([`split_bits`](api/eft.md)), forms the four partial products, which are exact,
-and sums them with TwoSum. An FMA on an exact product changes nothing. The cost
-is 17 flops and an error term rounded once (`p + e` equals `a * b` to
-`2**(2 - 2p)`, about 3.6e-15 for float32). The exact Veltkamp version, which
-relies on a select trick that is verified on XLA:CPU only, is an opt-in:
-`dwax.eft.set_two_prod_algorithm("veltkamp")`.
+enter an addition: it rounds each operand to its top `p // 2` bits with integer
+arithmetic on the bits ([`split_bits`](api/eft.md)), so both halves fit in
+`p // 2` bits and the four partial products are exact for every float dtype, and
+sums them with TwoSum. An FMA on an exact product changes nothing. The cost is
+about 24 flops and an error term rounded at most twice: `p + e` equals `a * b`
+to `2**(1 - 2p)` (about 7e-15 for float32; no error at all turned up in an
+exhaustive float16 check). The exact Veltkamp version, which relies on a select
+trick that is verified on XLA:CPU only, is an opt-in:
+`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton
+kernels, which contract multiply-adds by default. The choice is part of JAX's
+cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
-seven digits under `jit`. Every constant or plain array entering a `DoubleWord`
-passes through `lax.optimization_barrier`, which XLA cannot see through. Pallas
-kernels lower the barrier as an identity, since their compilers run no such
-simplifier.
+seven digits under `jit`. Every constant or plain array entering a `DoubleWord`,
+and every double-word operand of an operation (which covers a `DoubleWord` built
+from constants inside `jit` or captured from outside it), passes through
+`lax.optimization_barrier`, which XLA cannot see through. Pallas kernels lower
+the barrier as an identity, since their compilers run no such simplifier.
+Importing `dwax` registers that identity for every Pallas Triton and Mosaic TPU
+kernel, not only dwax's.
 
 **Excess precision.** XLA:GPU removes a `float64 -> float32 -> float64` round
 trip, so splitting a traced float64 into `(hi, lo)` gave `lo = 0`. A barrier on
 `hi` keeps the round trip.
+
+**Flush to zero.** XLA:CPU and GPUs flush subnormals to zero, so a split or an
+error term below the smallest normal number is lost. TwoProduct rescales a tiny
+operand (and the other one inversely) so its split survives; error terms of
+results that are themselves near the bottom of the range are still lost.
 
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.

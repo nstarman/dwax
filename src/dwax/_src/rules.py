@@ -54,7 +54,9 @@ def _split_plain(x: Any, dtype: Any) -> tuple[Any, Any]:
         pass
     else:
         nhi = arr.astype(dtype)
-        nlo = (arr - nhi.astype(arr.dtype)).astype(dtype) if wide else 0 * nhi
+        nlo = (
+            (arr - nhi.astype(arr.dtype)).astype(dtype) if wide else np.zeros_like(nhi)
+        )
         return jnp.asarray(nhi), jnp.asarray(nlo)
     hi = x.astype(dtype)
     if not wide:
