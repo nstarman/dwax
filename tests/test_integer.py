@@ -11,6 +11,7 @@ import quax
 
 import dwax
 from dwax import DoubleInt, DoubleWord
+from dwax._src import intops
 
 # (component dtype, x64): int8 pairs are int16s, ..., int64 pairs are int128s.
 CASES = [
@@ -508,6 +509,53 @@ def test_from_doubleword_rounding(comp):
     f = DoubleInt.from_doubleword(dw, rounding="floor")
     assert ints(t) == [int(np.trunc(v)) for v in vals]
     assert ints(f) == [int(np.floor(v)) for v in vals]
+
+
+def test_doubleword_roundtrip_at_the_ends():
+    # float32 `hi` rounds to +-2**63 here; the split must still wrap right.
+    a = [-(2**63), 2**63 - 1, 2**63 - 5, -(2**63) + 7]
+    x = make(a, "int32")
+    back = DoubleInt.from_doubleword(x.to_doubleword(), jnp.int32)
+    assert ints(back) == a
+
+
+def test_astype_float_rounds_once():
+    # x64 on: int64 -> float32 must round like JAX's own conversion.
+    with jax.enable_x64(True):
+        a = [2**60 + 2**36 + 1, 2**53 + 2**29 + 1, -(2**62) - 2**38 - 1, 2**63 - 1]
+        a += [int(v) for v in np.random.default_rng(5).integers(-(2**63), 2**63, 200)]
+        x = make(a, "int32")
+        for f in (jnp.float32, jnp.float16, jnp.bfloat16, jnp.float64):
+            got = np.asarray(quax.quaxify(lambda x, f=f: x.astype(f))(x))
+            want = np.asarray(jnp.asarray(np.array(a, np.int64)).astype(f))
+            assert np.array_equal(got, want), f
+
+
+def test_mixed_width_dot_general():
+    with jax.enable_x64(True):
+        dn = (((1,), (0,)), ((), ()))
+        a = DoubleInt.from_numpy(np.array([[-1, 2]]), jnp.int8)
+        b = jnp.array([[2**20], [1]], jnp.int64)
+        out = quax.quaxify(lambda a, b: jax.lax.dot_general(a, b, dn))(a, b)
+        assert ints(out) == [-(2**20) + 2]
+        c = DoubleInt.from_numpy(np.array([[3], [4]]), jnp.int32)
+        out = quax.quaxify(lambda a, c: jax.lax.dot_general(a, c, dn))(a, c)
+        assert ints(out) == [5]
+
+
+def test_widen_sign_extends():
+    p = intops.from_plain(jnp.array([-1, -300, 5], jnp.int16), jnp.int8)
+    w = intops.widen(p, jnp.int32)
+    assert ints(DoubleInt(*w)) == [-1, -300, 5]
+
+
+def test_from_numpy_rejects():
+    with pytest.raises(TypeError, match="integers"):
+        DoubleInt.from_numpy(np.array([1.7]))
+    with pytest.raises(TypeError, match="integers"):
+        DoubleInt.from_numpy(np.array([1, 2.5], dtype=object))
+    with jax.enable_x64(False), pytest.raises(TypeError, match="x64"):
+        DoubleInt.from_numpy(np.array([2**40]), dtype=jnp.int64)
 
 
 def test_unsupported_primitive_raises(comp):

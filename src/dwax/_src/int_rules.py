@@ -31,6 +31,10 @@ _add_any_p: Any = getattr(
 IOperand = DoubleInt | ArrayLike
 
 
+def _width(d: Any) -> int:
+    return jnp.dtype(d).itemsize
+
+
 def _both(fn: Callable[[Any], Any], p: IPair) -> IPair:
     return IPair(fn(p.hi), fn(p.lo))
 
@@ -228,6 +232,9 @@ def _dot(lhs: IOperand, rhs: IOperand, dimension_numbers: Any) -> DoubleInt:
     not for large matrix products.
     """
     dtype = component_of(lhs, rhs)
+    for x in (lhs, rhs):  # dot_general allows mixed dtypes: fit the widest
+        if not isinstance(x, DoubleInt):
+            dtype = max(dtype, intops.component_for(jnp.result_type(x)), key=_width)
     a, b = lift(lhs, dtype), lift(rhs, dtype)
     (lc, rc), (lb, rb) = dimension_numbers
     na, nb = a.hi.ndim, b.hi.ndim
@@ -436,10 +443,16 @@ def _(x: DoubleInt, /, *, new_dtype: Any, **params: Any) -> Any:
         if not x64 and new == jnp.float32 and x.component_dtype.itemsize >= 4:
             # x64 off: the float stand-in for a wide integer is a DoubleWord.
             return x.to_doubleword(jnp.float32)
-        comp = jnp.float64 if x64 and x.component_dtype.itemsize >= 4 else jnp.float32
-        if x.component_dtype.itemsize == 8 and not x64:
-            msg = "int64 components need jax_enable_x64"
-            raise TypeError(msg)
-        return lax.convert_element_type(x.to_doubleword(comp).hi, new)
+        # Float words wide enough to hold the value exactly where JAX has them
+        # (float64 words hold 106 bits: any int64), then one correct rounding:
+        # `hi` of a normalised pair is ``fl(hi + lo)`` at the words' precision,
+        # and for a narrower target, rounding to odd first avoids rounding
+        # twice. (int128 values beyond 106 bits are rounded once more.)
+        comp = jnp.dtype(jnp.float64 if x64 else jnp.float32)
+        dw = x.to_doubleword(comp)
+        hi, lo = dw.hi, dw.lo
+        if jnp.finfo(new).nmant + 2 <= jnp.finfo(comp).nmant:
+            hi = intops.round_to_odd(hi, lo)
+        return lax.convert_element_type(hi, new)
     msg = f"cannot convert a DoubleInt to {new}"
     raise TypeError(msg)

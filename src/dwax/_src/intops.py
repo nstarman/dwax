@@ -49,6 +49,12 @@ def unsigned_of(dtype: Any) -> Any:
     return jnp.dtype(f"uint{jnp.dtype(dtype).itemsize * 8}")
 
 
+def component_for(dtype: Any) -> Any:
+    """Return the narrowest word dtype whose pair holds every value of `dtype`."""
+    width = jnp.dtype(dtype).itemsize * 8
+    return jnp.dtype(f"int{min(max(width // 2, 8), 64)}")
+
+
 def signed_of(dtype: Any) -> Any:
     """Return the signed dtype of the same width as `dtype`."""
     return jnp.dtype(f"int{jnp.dtype(dtype).itemsize * 8}")
@@ -132,10 +138,10 @@ def widen(p: IPair, dtype: Any) -> IPair:
     if s.itemsize * 8 < 2 * n:
         msg = f"cannot widen {p.hi.dtype} pairs to {s} pairs"
         raise TypeError(msg)
-    # The narrow pair's 2N bits fit in one wide word.
-    whole = lax.shift_left(p.uh().astype(u), _c(n, u)) | p.lo.astype(u)
-    hi = lax.shift_right_arithmetic(p.hi.astype(s), _c(s.itemsize * 8 - 1, s))
-    return IPair(hi, whole)
+    # The narrow pair's 2N bits fit in one wide word, sign-extended.
+    whole = lax.shift_left(p.hi.astype(s), _c(n, s)) | p.lo.astype(s)
+    hi = lax.shift_right_arithmetic(whole, _c(s.itemsize * 8 - 1, s))
+    return IPair(hi, lax.bitcast_convert_type(whole, u))
 
 
 # ---------------------------------------------------------------------------
@@ -424,6 +430,19 @@ def clz(x: IPair) -> IPair:
 # Conversions
 
 
+def round_to_odd(hi: Any, lo: Any) -> Any:
+    """Return `hi`, with its last bit forced on (toward `lo`) where `lo != 0`.
+
+    ``hi + lo`` rounded to odd at `hi`'s precision: converting the result to
+    a float at least two bits narrower then rounds ``hi + lo`` correctly, with
+    no double rounding.
+    """
+    u = unsigned_of(jnp.dtype(f"int{hi.dtype.itemsize * 8}"))
+    even = (lax.bitcast_convert_type(hi, u) & _c(1, u)) == 0
+    toward = jnp.where(lo > 0, jnp.full_like(hi, jnp.inf), jnp.full_like(hi, -jnp.inf))
+    return jnp.where((lo != 0) & even, jnp.nextafter(hi, toward), hi)
+
+
 def to_wide(x: IPair, dtype: Any) -> Any:
     """Return the value as a plain integer of `dtype`, keeping its low bits."""
     dtype = jnp.dtype(dtype)
@@ -448,6 +467,9 @@ def from_float(f: Any, sdtype: Any) -> IPair:
     scale = np.array(2.0**n, f.dtype)
     top = jnp.floor(a / scale)
     rem = a - top * scale
-    top = jnp.minimum(top, np.array(float(2 ** (n - 1) - 1), f.dtype))
-    p = IPair(top.astype(s), rem.astype(u))
+    # Through the unsigned word, so a magnitude of 2**(2N-1) (top = 2**(N-1),
+    # which a float holds exactly) wraps to the minimum value, as it should for
+    # a negative f. Larger magnitudes saturate there.
+    top = jnp.minimum(top, np.array(2.0 ** (n - 1), f.dtype))
+    p = IPair(lax.bitcast_convert_type(top.astype(u), s), rem.astype(u))
     return select(f < 0, neg(p), p)

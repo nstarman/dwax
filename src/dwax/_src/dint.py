@@ -30,6 +30,17 @@ def presented_int(component: Any) -> Any:
     return wide
 
 
+def _check_x64(dtype: Any) -> None:
+    """Refuse 64-bit words when JAX would silently cut them to 32 bits."""
+    if (
+        dtype is not None
+        and jnp.dtype(dtype).itemsize == 8
+        and not jax.config.read("jax_enable_x64")
+    ):
+        msg = "int64 words need jax_enable_x64 (JAX would truncate them to int32)"
+        raise TypeError(msg)
+
+
 _COMPONENTS = tuple(jnp.dtype(d) for d in ("int8", "int16", "int32", "int64"))
 
 
@@ -116,11 +127,19 @@ class DoubleInt(ArrayValue):
         pair's range wrap.
         """
         s = jnp.dtype(dtype)
+        _check_x64(s)
         n = s.itemsize * 8
         u = intops.unsigned_of(s)
         x = np.asarray(x)
         if x.dtype == np.bool_:
             x = x.astype(np.uint8)
+        if x.dtype == object:
+            if not all(isinstance(v, int | np.integer) for v in x.ravel()):
+                msg = "from_numpy needs integers (an object array of Python ints)"
+                raise TypeError(msg)
+        elif not np.issubdtype(x.dtype, np.integer):
+            msg = f"from_numpy needs integers, got {x.dtype}"
+            raise TypeError(msg)
         if x.dtype == object or n >= 64:  # Python ints: no fixed width to overflow
             flat = [int(v) for v in x.ravel()]
             mask = (1 << n) - 1
@@ -131,9 +150,6 @@ class DoubleInt(ArrayValue):
                 his.append(h - (1 << n) if h >> (n - 1) else h)
             hi = np.array(his, dtype=s).reshape(x.shape)
             return cls(hi, lo)
-        if not np.issubdtype(x.dtype, np.integer):
-            msg = f"from_numpy needs integers, got {x.dtype}"
-            raise TypeError(msg)
         wide = x.astype(np.int64) if x.dtype != np.uint64 else x
         lo = (wide & np.array((1 << n) - 1, wide.dtype)).astype(u)
         hi = (wide >> n).astype(s)  # astype wraps
