@@ -249,7 +249,7 @@ def test_floor_ceil_of_inf_has_zero_lo(f):
 
 def test_expm1_gradient_for_negative_x():
     # d expm1 / dx = exp(x); `out + 1` cancelled for x << 0. (Inside
-    # quaxify JAX's own rule, `ans + 1`, is used; see the sharp bits.)
+    # quaxify JAX's own rule, `expm1(x) + 1`, is used; see the sharp bits.)
     vals = [-5.0, -20.0, -40.0]
     x = DoubleWord(jnp.asarray(vals, jnp.float32))
     g = jax.grad(lambda x: quax.quaxify(lambda x: jnp.sum(jnp.expm1(x)))(x).hi)(x)

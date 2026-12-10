@@ -108,9 +108,9 @@ in three words, and they return the plain component-precision value with
 
 Two more exceptions. Results near the bottom of the range (for example `exp` of
 a large negative number) lose `lo` to underflow, as described above. And
-`jax.grad` of `jnp.expm1` taken inside `quaxify` uses JAX's own rule `ans + 1`,
-which cancels for `x` far below zero; take the gradient outside `quaxify` (on
-the `DoubleWord` function) to get dwax's `exp(x)` rule.
+`jax.grad` of `jnp.expm1` taken inside `quaxify` uses JAX's own rule
+`expm1(x) + 1`, which cancels for `x` far below zero; take the gradient outside
+`quaxify` (on the `DoubleWord` function) to get dwax's `exp(x)` rule.
 
 ## Cost
 
