@@ -76,6 +76,16 @@ class DoubleWord(HiValue):
 
         return _lift_all(*args)
 
+    @classmethod
+    def wrap_result(cls, args: tuple[Any, ...], out: Any, /) -> Any:
+        """Wrap a `DW` result in a plain `DoubleWord`; return anything else as is.
+
+        Not a copy of an operand (quax's default), so a subclass operand does not
+        decide the result's type.
+        """
+        del args
+        return DoubleWord(out) if isinstance(out, DW) else out
+
     def __init__(  # pylint: disable=super-init-not-called
         self, hi: Any, lo: ArrayLike | None = None
     ) -> None:
