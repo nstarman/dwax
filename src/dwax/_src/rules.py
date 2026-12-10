@@ -111,6 +111,9 @@ def _lift_all(*xs: Operand) -> list[DW]:
 
 # ---------------------------------------------------------------------------
 # Arithmetic and comparisons
+#
+# `**_` ignores the primitive params these do not use (`out_dtype`,
+# `accuracy`, `out_sharding`, ...), as the rules did before `unwrap=`.
 
 for _prim, _op in [
     (lax.add_p, "add"),
@@ -121,12 +124,12 @@ for _prim, _op in [
     (lax.min_p, "min"),
 ]:
     quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, y, _op=_op: prims.elementwise(_op, x, y)
+        lambda x, y, _op=_op, **_: prims.elementwise(_op, x, y)
     )
 
 if _add_any_p is not None:
     quax.register(_add_any_p, unwrap=DoubleWord)(
-        lambda x, y: prims.elementwise("add", x, y)
+        lambda x, y, **_: prims.elementwise("add", x, y)
     )
 
 for _prim, _op in [
@@ -138,7 +141,7 @@ for _prim, _op in [
     (lax.ne_p, "ne"),
 ]:
     quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, y, _op=_op: prims.compare(_op, x, y)
+        lambda x, y, _op=_op, **_: prims.compare(_op, x, y)
     )
 
 for _prim, _op in [
@@ -155,22 +158,22 @@ for _prim, _op in [
     (lax.floor_p, "floor"),
 ]:
     quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, _op=_op: prims.elementwise(_op, x)
+        lambda x, _op=_op, **_: prims.elementwise(_op, x)
     )
 
 quax.register(lax.ceil_p, unwrap=DoubleWord)(
-    lambda x: prims.neg(prims.elementwise("floor", prims.neg(x)))
+    lambda x, **_: prims.neg(prims.elementwise("floor", prims.neg(x)))
 )
 quax.register(lax.clamp_p, unwrap=DoubleWord)(
-    lambda lo, x, hi: prims.elementwise("min", prims.elementwise("max", x, lo), hi)
+    lambda lo, x, hi, **_: prims.elementwise("min", prims.elementwise("max", x, lo), hi)
 )
 
 if hasattr(lax, "square_p"):
-    quax.register(lax.square_p, unwrap=DoubleWord)(lambda x: prims.mul(x, x))
+    quax.register(lax.square_p, unwrap=DoubleWord)(lambda x, **_: prims.mul(x, x))
 
 
 @quax.register(lax.integer_pow_p, unwrap=DoubleWord)
-def integer_pow_dw(x: DW, /, *, y: int) -> DW:
+def integer_pow_dw(x: DW, /, *, y: int, **_: Any) -> DW:
     return prims.integer_pow(x, y)
 
 
@@ -184,7 +187,7 @@ def _(x: DoubleWord, /) -> Array:
 
 
 @quax.register(lax.reduce_sum_p, unwrap=DoubleWord)
-def reduce_sum_dw(x: DW, /, *, axes: tuple[int, ...]) -> DW:
+def reduce_sum_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
     return prims.reduce_sum(x, tuple(axes))
 
 
