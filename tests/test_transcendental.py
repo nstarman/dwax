@@ -1,0 +1,296 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+"""Elementary functions: exp, expm1, log, log1p, sin, cos, floor, ceil, clip."""
+
+import decimal
+import math
+from decimal import Decimal
+
+import jax
+import jax.numpy as jnp
+import numpy as np
+import pytest
+import quax
+
+from dwax import DoubleWord
+from dwax._src.fence import fence
+from dwax._src.ops import Pair
+
+from .conftest import max_rel_err, random_dw, to_dec
+
+# The functions reach a few u**2; looser than arithmetic's TOL.
+FTOL = {jnp.float32: 1e-13, jnp.float64: 1e-30}
+
+
+def _sin_cos(x: Decimal) -> tuple[Decimal, Decimal]:
+    with decimal.localcontext() as ctx:
+        ctx.prec = 80
+        pi = Decimal(
+            "3.14159265358979323846264338327950288419716939937510582097494459230781640628620899"
+        )
+        x = x - round(x / (2 * pi)) * 2 * pi
+        s, c, term, n = Decimal(0), Decimal(0), Decimal(1), 0
+        while True:  # term = x**n / n!
+            if n % 4 == 0:
+                c += term
+            elif n % 4 == 1:
+                s += term
+            elif n % 4 == 2:
+                c -= term
+            else:
+                s -= term
+            n += 1
+            term = term * x / n
+            if abs(term) < Decimal("1e-70"):
+                return +s, +c
+
+
+REFS = {
+    "exp": lambda d: d.exp(),
+    "expm1": lambda d: d.exp() - 1,
+    "log": lambda d: d.ln(),
+    "log1p": lambda d: (1 + d).ln(),
+    "sin": lambda d: _sin_cos(d)[0],
+    "cos": lambda d: _sin_cos(d)[1],
+}
+FUNCS = {
+    "exp": jnp.exp,
+    "expm1": jnp.expm1,
+    "log": jnp.log,
+    "log1p": jnp.log1p,
+    "sin": jnp.sin,
+    "cos": jnp.cos,
+}
+# Ranges that avoid the zeros of each function (relative error is undefined
+# there) but cover argument reduction over several periods / binades.
+RANGES = {
+    "exp": [(-20.0, 20.0), (-1e-3, 1e-3)],
+    "expm1": [(-5.0, 5.0), (1e-6, 1e-3)],
+    "log": [(1e-3, 0.9), (1.1, 1e6)],
+    "log1p": [(1e-6, 1e-3), (0.1, 1e3)],
+    "sin": [(0.05, 3.0), (3.3, 6.0), (-3.0, -0.05)],
+    "cos": [(-1.5, 1.5), (1.65, 4.6)],
+}
+
+
+@pytest.mark.parametrize("name", list(FUNCS))
+def test_accuracy(dtype, name):
+    rng = np.random.default_rng(11)
+    f = jax.jit(quax.quaxify(FUNCS[name]))
+    for lo, hi in RANGES[name]:
+        x = random_dw(rng, 64, dtype, lo, hi)
+        ref = np.vectorize(REFS[name], otypes=[object])(to_dec(x))
+        err = max_rel_err(f(x), ref)
+        assert err < FTOL[dtype], (name, lo, hi, err)
+
+
+SPECIAL = [math.inf, -math.inf, 1000.0, -1000.0, 0.0, -1.0, math.nan, -0.0, 1e-30]
+
+
+@pytest.mark.parametrize(
+    "f",
+    [jnp.exp, jnp.expm1, jnp.log, jnp.log1p, jnp.sin, jnp.cos, jnp.floor, jnp.ceil],
+    ids=lambda f: f.__name__,
+)
+def test_special_values_match_jax(f):
+    x = jnp.asarray(SPECIAL, jnp.float32)
+    with np.errstate(all="ignore"):
+        got = np.asarray(jax.jit(quax.quaxify(f))(DoubleWord(x)).hi)
+        want = np.asarray(f(x))
+    # Non-finite results and zeros match bit for bit (with their sign). Other
+    # finite results are the rounded double word, which can differ from the
+    # platform's float32 libm by an ulp (macOS's sin(1000), for one).
+    exact = ~np.isfinite(want) | (want == 0)
+    np.testing.assert_array_equal(got[exact], want[exact])
+    # IEEE 754 leaves the sign of a NaN unspecified, and XLA versions differ.
+    signed = ~np.isnan(want)
+    np.testing.assert_array_equal(np.signbit(got[signed]), np.signbit(want[signed]))
+    np.testing.assert_allclose(got[~exact], want[~exact], rtol=3e-7)
+
+
+def test_floor_ceil_exact(dtype):
+    rng = np.random.default_rng(2)
+    x = random_dw(rng, 64, dtype, -50.0, 50.0)
+    d = to_dec(x)
+    for f, op in ((jnp.floor, math.floor), (jnp.ceil, math.ceil)):
+        got = to_dec(jax.jit(quax.quaxify(f))(x))
+        want = np.vectorize(lambda v, op=op: Decimal(op(v)), otypes=[object])(d)
+        assert (got == want).all()
+
+
+def test_floor_sees_lo():
+    # hi is an integer and lo is negative: the floor is hi - 1.
+    x = DoubleWord.from_parts(jnp.float32(3.0), jnp.float32(-1e-9))
+    assert float(quax.quaxify(jnp.floor)(x).hi) == 2.0
+
+
+def test_clip(dtype):
+    rng = np.random.default_rng(5)
+    x = random_dw(rng, 64, dtype, 0.0, 3.0)
+    got = jax.jit(quax.quaxify(lambda x: jnp.clip(x, 1.0, 2.0)))(x)
+    d = to_dec(x)
+    want = np.vectorize(lambda v: min(max(v, Decimal(1)), Decimal(2)), otypes=[object])(
+        d
+    )
+    assert (to_dec(got) == want).all()
+
+
+@pytest.mark.parametrize("name", list(FUNCS))
+def test_grad(dtype, name):
+    rng = np.random.default_rng(6)
+    lo, hi = RANGES[name][0]
+    x = random_dw(rng, 8, dtype, lo, hi)
+    g = jax.jit(quax.quaxify(jax.vmap(jax.grad(FUNCS[name]))))(x)
+    d = to_dec(x)
+    one = Decimal(1)
+    deriv = {
+        "exp": lambda v: v.exp(),
+        "expm1": lambda v: v.exp(),
+        "log": lambda v: one / v,
+        "log1p": lambda v: one / (one + v),
+        "sin": lambda v: _sin_cos(v)[1],
+        "cos": lambda v: -_sin_cos(v)[0],
+    }[name]
+    ref = np.vectorize(deriv, otypes=[object])(d)
+    assert max_rel_err(g, ref) < FTOL[dtype] * 10
+
+
+def test_composed_under_jit_runs():
+    # Regression: unfenced, XLA:CPU fused a slice (here, the sum's tree) into
+    # the exp graph and its fusion emitter ran for minutes.
+    x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 1024))
+    f = jax.jit(quax.quaxify(lambda x: jnp.sum(jnp.exp(x) * jnp.sin(x) + jnp.log(x))))
+    y = f(x)
+    jax.block_until_ready((y.hi, y.lo))
+    xs = np.linspace(0.5, 2.0, 1024)
+    ref = math.fsum(np.exp(xs) * np.sin(xs) + np.log(xs))
+    got = float(np.float64(y.hi) + np.float64(y.lo))
+    assert abs(got - ref) < 1e-13 * abs(ref)
+
+
+@pytest.mark.parametrize("first", [1.0, math.nan], ids=["plain", "nan-first"])
+def test_fence_is_identity(first):
+    # On CPU the fence is a conditional on ``hi[0]`` being NaN; both branches
+    # must return the pair bit for bit, signed zeros and specials included.
+    hi = jnp.asarray(
+        [first, -0.0, 0.0, math.inf, -math.inf, math.nan, 1.0], jnp.float32
+    )
+    lo = jnp.asarray([0.0, 0.0, -0.0, 0.0, 0.0, 0.0, 2.0**-30], jnp.float32)
+    out = jax.jit(lambda h, lo_: tuple(fence(Pair(h, lo_))))(hi, lo)
+    for a, b in zip(out, (hi, lo), strict=True):
+        np.testing.assert_array_equal(
+            np.asarray(a).view(np.uint32), np.asarray(b).view(np.uint32)
+        )
+
+
+# ---------------------------------------------------------------------------
+# Regions an independent audit found broken (each a regression test).
+
+
+def _rel(out, ref_fn):
+    ref = np.vectorize(ref_fn, otypes=[object])(to_dec(out[0]))
+    return max_rel_err(out[1], ref)
+
+
+@pytest.mark.parametrize(
+    ("name", "f32_range", "f64_range"),
+    [
+        ("log", (1e30, 3e38), (1e300, 1e307)),  # exp(-x0) used to underflow
+        ("log", (1e-37, 1e-30), (1e-300, 1e-290)),
+        ("log", (0.999, 0.99999), (0.999, 0.99999)),  # near 1: relative error
+        ("log", (1.00001, 1.001), (1.00001, 1.001)),
+        ("expm1", (80.0, 88.6), (700.0, 709.7)),  # 2**k used to overflow
+        ("expm1", (1e-30, 1e-20), (1e-300, 1e-200)),  # scaling flushed lo
+        ("expm1", (-40.0, -10.0), (-700.0, -40.0)),
+        ("log1p", (-0.9999999, -0.6), (-0.9999999, -0.6)),  # near -1
+        ("log1p", (1.0, 1e30), (1.0, 1e300)),
+        ("sin", (6.0, 1e6), (6.0, 1e15)),  # well inside 2**(p - 2)
+        ("cos", (6.0, 1e6), (6.0, 1e15)),
+    ],
+)
+def test_accuracy_wide(dtype, name, f32_range, f64_range):
+    lo, hi = f32_range if dtype == jnp.float32 else f64_range
+    rng = np.random.default_rng(12)
+    # Log-uniform magnitudes, keeping the sign of the range.
+    sgn = np.sign(lo)
+    m0, m1 = sorted((abs(lo), abs(hi)))
+    mags = np.exp(rng.uniform(np.log(m0), np.log(m1), 64))
+    a = jnp.asarray(sgn * np.sort(mags), dtype)
+    x = DoubleWord(a)  # lo = 0: exact references from the component values
+    got = jax.jit(quax.quaxify(FUNCS[name]))(x)
+    assert _rel((x, got), REFS[name]) < FTOL[dtype] * 10, name
+
+
+@pytest.mark.parametrize("f", [jnp.sin, jnp.cos], ids=["sin", "cos"])
+def test_trig_huge_arguments_stay_bounded(dtype, f):
+    # Past 2**(p - 2) the result is the plain component value, never inf.
+    a = jnp.asarray([1e10, 1e20, 1e30, 3e38], jnp.float32)
+    if dtype == jnp.float64:
+        a = jnp.asarray([1e17, 1e50, 1e200, 1e300], jnp.float64)
+    got = jax.jit(quax.quaxify(f))(DoubleWord(a))
+    np.testing.assert_array_equal(np.asarray(got.hi), np.asarray(f(a)))
+    assert np.all(np.abs(np.asarray(got.hi)) <= 1)
+
+
+def test_log1p_hi_minus_one():
+    # hi = -1 but the value is -1 + 1e-9 > -1: finite, from lo.
+    x = DoubleWord.from_parts(jnp.float32(-1.0), jnp.float32(1e-9))
+    got = quax.quaxify(jnp.log1p)(x)
+    ref = (to_dec(x)[()] + 1).ln()
+    assert abs((to_dec(got)[()] - ref) / ref) < 1e-13
+
+
+@pytest.mark.parametrize("f", [jnp.floor, jnp.ceil], ids=["floor", "ceil"])
+def test_floor_ceil_of_inf_has_zero_lo(f):
+    x = DoubleWord(jnp.asarray([math.nan, math.inf, -math.inf, 2.5], jnp.float32))
+    got = jax.jit(quax.quaxify(f))(x)
+    np.testing.assert_array_equal(np.asarray(got.lo), np.zeros(4, np.float32))
+    np.testing.assert_array_equal(np.asarray(got.hi), np.asarray(f(x.hi)))
+
+
+def test_expm1_gradient_for_negative_x():
+    # d expm1 / dx = exp(x); `out + 1` cancelled for x << 0. (Inside
+    # quaxify JAX's own rule, `expm1(x) + 1`, is used; see the sharp bits.)
+    vals = [-5.0, -20.0, -40.0]
+    x = DoubleWord(jnp.asarray(vals, jnp.float32))
+    g = jax.grad(lambda x: quax.quaxify(lambda x: jnp.sum(jnp.expm1(x)))(x).hi)(x)
+    ref = np.vectorize(lambda d: d.exp(), otypes=[object])(to_dec(x))
+    assert max_rel_err(g, ref) < 1e-13
+
+
+@pytest.mark.parametrize("name", ["exp", "expm1", "log", "log1p", "sin", "cos"])
+def test_bfloat16_components(name):
+    a = jnp.asarray(np.linspace(0.3, 1.4, 16), jnp.bfloat16)
+    got = jax.jit(quax.quaxify(FUNCS[name]))(DoubleWord(a))
+    ref = np.vectorize(REFS[name], otypes=[object])(to_dec(DoubleWord(a)))
+    assert max_rel_err(got, ref) < 2**-14  # a few u**2 for p = 8
+
+
+# ---------------------------------------------------------------------------
+# The fence must be an identity for every pair, not only normalised ones.
+
+
+def test_fence_identity_on_unusual_pairs():
+    # hi[0] is NaN, so on CPU the renormalising branch runs; it must keep
+    # subnormal parts too.
+    hi = jnp.asarray([math.nan, 1.0, math.inf, math.inf, math.nan, 1 + 2**-23, 1e-40])
+    lo = jnp.asarray([0.0, 1.0, 1e30, math.nan, 1.0, 2**-24, 1e-45])
+    hi, lo = hi.astype(jnp.float32), lo.astype(jnp.float32)
+    out = jax.jit(lambda h, lo_: tuple(fence(Pair(h, lo_))))(hi, lo)
+    for a, b in zip(out, (hi, lo), strict=True):
+        np.testing.assert_array_equal(
+            np.asarray(a).view(np.uint32), np.asarray(b).view(np.uint32)
+        )
+
+
+def test_fence_transforms():
+    from dwax._src.fence import fence_p  # noqa: PLC0415
+
+    h, lo = jnp.arange(4.0), jnp.zeros(4)
+    # Mixed batch dims under jit (the CPU branches must agree on shapes).
+    f = jax.jit(jax.vmap(fence_p.bind, in_axes=(0, None)))
+    out = f(jnp.ones((3, 4)), lo)
+    assert [o.shape for o in out] == [(3, 4), (3, 4)]
+    # Linear: a transpose rule exists.
+    t = jax.linear_transpose(lambda a, b: tuple(fence_p.bind(a, b)), h, lo)
+    ct = t((jnp.ones(4), jnp.zeros(4)))
+    np.testing.assert_array_equal(np.asarray(ct[0]), np.ones(4))

@@ -5,7 +5,8 @@ dwax puts a barrier on every constant that enters a double word, to stop XLA's
 algebraic simplifier folding ``(x + c) - c`` to ``x`` (which zeroes TwoSum's
 error term). Pallas's Triton and Mosaic TPU backends have no lowering for the
 barrier, so a dwax function could not run inside a kernel. Those compilers run
-no such simplifier, so the barrier is an identity there.
+no such simplifier, so the barrier is an identity there. So is dwax's own
+fusion fence (`dwax._src.fence`): those compilers do no XLA fusion.
 """
 
 __all__: tuple[str, ...] = ()
@@ -13,6 +14,8 @@ __all__: tuple[str, ...] = ()
 from typing import Any
 
 from jax import lax
+
+from dwax._src.fence import fence_p
 
 
 def _register_triton() -> None:
@@ -32,6 +35,7 @@ def _register_triton() -> None:
         return  # a private API: tolerate it moving
     if isinstance(rules, dict):
         rules.setdefault(lax.optimization_barrier_p, rule)
+        rules.setdefault(fence_p, rule)
 
 
 def _register_mosaic_tpu() -> None:
@@ -49,6 +53,7 @@ def _register_mosaic_tpu() -> None:
         for rules in tables.values():
             if isinstance(rules, dict):
                 rules.setdefault(lax.optimization_barrier_p, rule)
+                rules.setdefault(fence_p, rule)
 
 
 _register_triton()

@@ -137,8 +137,10 @@ BL = 128
 
 
 def _mix(x):
-    """Arithmetic, sqrt, comparisons, select and constants in one function."""
+    """Arithmetic, sqrt, elementary functions, comparisons, select, constants."""
     y = x * x * x + x / (x + 1) + jnp.sqrt(x) - 0.5
+    y = y + jnp.exp(x / 4) * jnp.sin(x) + jnp.cos(x) * jnp.expm1(x / 8)
+    y = y + jnp.log(x) * jnp.log1p(x) + jnp.floor(x * 3)
     return jnp.where(x < 1, y, jnp.maximum(y, x) * 2)
 
 

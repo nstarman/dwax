@@ -67,11 +67,14 @@ is inside or outside `jax.grad`.
 ## What is supported
 
 Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
+`exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `floor`, `ceil`, `clip`,
 comparisons, `sum` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`), and the
 structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
 `concatenate`, `stack`). Any other primitive raises rather than silently
-rounding. See [the sharp bits](https://nstarman.github.io/dwax/sharp-bits/)
-before relying on it.
+rounding. The same code lowers inside Pallas kernels (Triton on GPU for float32
+components, Mosaic on TPU). See
+[the sharp bits](https://nstarman.github.io/dwax/sharp-bits/) before relying on
+it.
 
 ## Citation
 

@@ -63,7 +63,7 @@ Three things to know straight away:
    `jax.grad(lambda x: quax.quaxify(f)(x).hi)(x)` both return a `DoubleWord`
    gradient in double-word precision: the derivative rules are written in
    double-word arithmetic, not derived from the algorithm.
-3. **Unsupported operations raise.** `jnp.exp(x)` is an error, not a silent
+3. **Unsupported operations raise.** `jnp.tanh(x)` is an error, not a silent
    float32 answer. See [what is supported](#what-is-supported).
 
 Float64 components need x64 enabled:
@@ -78,15 +78,16 @@ x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 10, dtype=np.longdouble), jnp.fl
 | Kind        | Operations                                                                                                                                           |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                            |
+| Functions   | `exp`, `expm1`, `log`, `log1p`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                           |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                             |
 | Reductions  | `sum` (pairwise), `mean`, `var`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                  |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `squeeze`, `flip`, `astype` |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                    |
 
-Not yet supported: transcendental functions (`exp`, `log`, `sin`, ...; each
-needs its own double-word algorithm), `reduce_max`/`argmax` (so `jnp.max`),
-`cumsum`, indexing with arrays (gather/scatter), `jax.checkpoint`, and
-`jacfwd`/`jacrev`/`hessian`.
+Not yet supported: other transcendental functions (`tan`, `tanh`, `pow` with a
+non-integer exponent, ...; each needs its own double-word algorithm),
+`reduce_max`/`argmax` (so `jnp.max`), `cumsum`, indexing with arrays
+(gather/scatter), `jax.checkpoint`, and `jacfwd`/`jacrev`/`hessian`.
 
 `vmap` outside `quaxify` needs to be told how the double-word type is mapped:
 `jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)`.
