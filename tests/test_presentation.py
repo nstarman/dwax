@@ -89,3 +89,46 @@ def test_grad_both_orders():
     for g in (inside, outside):
         assert isinstance(g, DoubleWord)
         assert max_rel_err(g, ref) < 1e-13
+
+
+_STRUCTURAL = {
+    "slice": lambda x: x[1:],
+    "stride": lambda x: x[::2],
+    "index": lambda x: x[3],
+    "reshape": lambda x: x.reshape(3, 4),
+    "transpose": lambda x: x.reshape(3, 4).T,
+    "pad": lambda x: jnp.pad(x, 2),
+    "broadcast": lambda x: jnp.broadcast_to(x, (2, 12)),
+    "where": lambda x: jnp.where(jnp.arange(12) > 4, x, 0.0),
+    "sum_axis": lambda x: jnp.sum(x.reshape(3, 4), axis=0),
+    "flip": lambda x: x[::-1],
+}
+
+
+@pytest.mark.usefixtures("x64")
+@pytest.mark.parametrize("op", list(_STRUCTURAL), ids=list(_STRUCTURAL))
+def test_grad_through_structural_ops(op):
+    # Found by an audit: the transpose was traced at the component dtype while
+    # the cotangent presents float64.
+    f = _STRUCTURAL[op]
+    h = jnp.arange(12, dtype=jnp.float32)
+
+    def loss(h):
+        return quax.quaxify(lambda x: jnp.sum(f(x) * 2.0))(DoubleWord(h)).hi
+
+    want = jax.grad(lambda h: jnp.sum(f(h) * 2.0))(h)
+    np.testing.assert_array_equal(jax.jit(jax.grad(loss))(h), want)
+
+
+@pytest.mark.usefixtures("x64")
+@pytest.mark.parametrize("val", [1e300, -1e300, 1e-300])
+def test_out_of_range_wider_doubleword_lifts_to_inf_or_zero(val):
+    # Found by an audit: narrowing gave (nan, nan) instead of (+-inf, 0).
+    x32 = DoubleWord(jnp.zeros(3, jnp.float32))
+    v = DoubleWord(jnp.float64(val), jnp.float64(0.0))
+    y = quax.quaxify(lambda a, c: jnp.pad(a, 1, constant_values=c))(x32, v)
+    assert y.component_dtype == jnp.float32
+    with np.errstate(over="ignore"):
+        want = float(np.float32(val))
+    assert float(y.hi[0]) == want
+    assert float(y.lo[0]) == 0.0

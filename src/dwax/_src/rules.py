@@ -83,6 +83,7 @@ def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
         h = hi.astype(dtype)
         # hi - h is exact in the wide dtype; add lo there, then split again.
         r = (hi - h.astype(hi.dtype)) + lo
+        r = jnp.where(jnp.isfinite(h), r, jnp.zeros_like(r))  # out of range: +-inf
         leaf = prims.pack(h, r.astype(dtype), normalize=True)
     else:
         hi, lo = _split_plain(x, dtype)

@@ -64,8 +64,10 @@ With `jax_enable_x64` on, a float32 `DoubleWord` reports `dtype=float64` to JAX,
 because its precision (about 48 bits) is far closer to float64's than float32's.
 Python constants and float64 arrays then reach `dwax` unrounded and are split
 into two float32s (about 49 bits, so a float64 keeps all but its last few bits),
-`jnp.finfo(x.dtype)` gives float64 tolerances, and `x.astype(jnp.float32)`
-rounds to `hi`. The component dtype is always available as `x.component_dtype`.
+`jnp.finfo(x.dtype)` gives float64 tolerances (about 16 times tighter than a
+float32 pair achieves, so loosen them), and `x.astype(jnp.float32)` rounds to
+`hi`. A float64 value outside float32's range becomes `inf` or `0`. The
+component dtype is always available as `x.component_dtype`.
 
 Without x64, and for float16 or float64 components, a `DoubleWord` reports its
 component dtype. Then a Python constant such as the `0.1` in `x * 0.1` is
@@ -104,13 +106,25 @@ relative for float32 components, `1e-31` for float64) on well-scaled arguments.
 `sin` and `cos` stay accurate up to `|x|` of about `2**(p-2)` (about `4e6` for
 float32 components, `1e15` for float64); beyond that `k pi/2` is no longer exact
 in three words, and they return the plain component-precision value with
-`lo = 0`.
+`lo = 0`. Near their zeros (`x` close to a multiple of `pi/2`) the error of
+`sin` and `cos` stays about `u²` in absolute terms but grows in relative terms,
+because `pi` is held to three words.
 
 Two more exceptions. Results near the bottom of the range (for example `exp` of
 a large negative number) lose `lo` to underflow, as described above. And
 `jax.grad` of `jnp.expm1` taken inside `quaxify` uses JAX's own rule
 `expm1(x) + 1`, which cancels for `x` far below zero; take the gradient outside
 `quaxify` (on the `DoubleWord` function) to get dwax's `exp(x)` rule.
+
+Some `jax.numpy` functions are built from supported primitives and a constant,
+so they run without raising but only at the constant's precision: `jnp.log2`,
+`jnp.log10` and `jnp.deg2rad` divide or multiply by a constant such as `log(2)`
+computed in the dtype the `DoubleWord` reports. Write them with a `DoubleWord`
+constant instead, for example `jnp.log(x) / DoubleWord.from_numpy(np.log(2))`
+with a float64 or better value of the constant.
+
+Gradients through `jnp.concatenate`, `jnp.roll` and `lax.dynamic_slice` of a
+`DoubleWord` are not supported yet and raise.
 
 ## Cost
 

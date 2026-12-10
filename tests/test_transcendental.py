@@ -270,8 +270,10 @@ def test_bfloat16_components(name):
 
 
 def test_fence_identity_on_unusual_pairs():
-    hi = jnp.asarray([math.nan, 1.0, math.inf, math.inf, math.nan, 1 + 2**-23])
-    lo = jnp.asarray([0.0, 1.0, 1e30, math.nan, 1.0, 2**-24])
+    # hi[0] is NaN, so on CPU the renormalising branch runs; it must keep
+    # subnormal parts too.
+    hi = jnp.asarray([math.nan, 1.0, math.inf, math.inf, math.nan, 1 + 2**-23, 1e-40])
+    lo = jnp.asarray([0.0, 1.0, 1e30, math.nan, 1.0, 2**-24, 1e-45])
     hi, lo = hi.astype(jnp.float32), lo.astype(jnp.float32)
     out = jax.jit(lambda h, lo_: tuple(fence(Pair(h, lo_))))(hi, lo)
     for a, b in zip(out, (hi, lo), strict=True):

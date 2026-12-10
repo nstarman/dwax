@@ -31,9 +31,17 @@ fence_p.multiple_results = True
 def _renormalize(hi: Any, lo: Any) -> tuple[Any, Any]:
     # A different-looking identity, so XLA keeps the conditional. FastTwoSum
     # is used only where it provably returns the pair unchanged: both parts
-    # finite, ``lo`` nonzero, and ``fl(hi + lo) == hi`` (then ``e == lo``).
+    # normal, and ``fl(hi + lo) == hi`` (then ``e == lo``).
     s, e = fast_two_sum(hi, lo)
-    same = jnp.isfinite(hi) & jnp.isfinite(lo) & (lo != 0) & (s == hi)
+    tiny = jnp.asarray(jnp.finfo(hi.dtype).smallest_normal, hi.dtype)
+    # Normal parts only: XLA:CPU flushes subnormal inputs to zero.
+    same = (
+        jnp.isfinite(hi)
+        & jnp.isfinite(lo)
+        & (jnp.abs(lo) >= tiny)
+        & (jnp.abs(hi) >= tiny)
+        & (s == hi)
+    )
     return jnp.where(same, s, hi), jnp.where(same, e, lo)
 
 

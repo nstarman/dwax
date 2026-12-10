@@ -116,7 +116,9 @@ class Pack(HiPrim):
 
     def expand(self, hi: Any, lo: Any) -> DW:
         if self.normalize:
-            return DW(*two_sum(jnp.asarray(hi), jnp.asarray(lo)))
+            s, e = two_sum(jnp.asarray(hi), jnp.asarray(lo))
+            # An infinite (e.g. out-of-range) value gets lo = 0, not NaN.
+            return DW(s, jnp.where(jnp.isfinite(s), e, jnp.zeros_like(e)))
         return DW(hi, lo)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
@@ -476,7 +478,11 @@ class Linear(HiPrim):
                 [next(it) if m else p for p, m in zip(plain, mask, strict=True)]
             )
 
-        zeros = [jnp.zeros(a.shape, a.dtype) for a in dw_avals]
+        # Trace at the dtype a DoubleWord presents (float64 for float32
+        # components under x64), which is what the cotangent will present.
+        from .core import _presented  # noqa: PLC0415  # circular
+
+        zeros = [jnp.zeros(a.shape, _presented(a.dtype)) for a in dw_avals]
         _, f_vjp = jax.vjp(f, *zeros)
         cts = quaxify(f_vjp)(DoubleWord(instantiate_zeros(g)))
         cts_it = iter(cts)
