@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -2433,8 +2433,8 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.4.1.dev97"
-source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#717d69ec9fca936cec72a1edd74b980f6ef07946" }
+version = "0.4.1.dev98"
+source = { git = "https://github.com/nstarman/quax?branch=feat%2Funified-register#8eca2bd84ea125a4d2266989cc1b145c1107a95a" }
 dependencies = [
     { name = "beartype" },
     { name = "equinox" },
