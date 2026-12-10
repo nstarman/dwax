@@ -119,8 +119,9 @@ class DoubleWord(HiValue):
         With ``jax_enable_x64`` on, a float32 `DoubleWord` presents itself as
         float64: its precision is far closer to float64's than float32's, so
         Python constants and float64 arrays then reach dwax unrounded and are
-        split exactly, and ``jnp.finfo(x.dtype)`` tolerances fit. Otherwise,
-        and for other component dtypes, it reports its component dtype.
+        split into two words (about 49 bits), and ``jnp.finfo(x.dtype)``
+        tolerances fit. Otherwise, and for other component dtypes, it reports
+        its component dtype.
         """
         ty = jax.typeof(self.leaf)
         return jax_core.ShapedArray(ty.shape, _presented(ty.dtype))

@@ -29,11 +29,12 @@ fence_p.multiple_results = True
 
 
 def _renormalize(hi: Any, lo: Any) -> tuple[Any, Any]:
-    # Exact on a normalised pair; where ``lo`` is zero (signed zeros, inf,
-    # NaN) the pair is returned as is.
+    # A different-looking identity, so XLA keeps the conditional. FastTwoSum
+    # is used only where it provably returns the pair unchanged: both parts
+    # finite, ``lo`` nonzero, and ``fl(hi + lo) == hi`` (then ``e == lo``).
     s, e = fast_two_sum(hi, lo)
-    zero = lo == 0
-    return jnp.where(zero, hi, s), jnp.where(zero, lo, e)
+    same = jnp.isfinite(hi) & jnp.isfinite(lo) & (lo != 0) & (s == hi)
+    return jnp.where(same, s, hi), jnp.where(same, e, lo)
 
 
 def _keep(hi: Any, lo: Any) -> tuple[Any, Any]:
@@ -62,11 +63,29 @@ mlir.register_lowering(
 
 
 def _jvp(primals: Any, tangents: Any) -> Any:
-    return fence_p.bind(*primals), [ad.instantiate_zeros(t) for t in tangents]
+    # The fence is linear (an identity): tangents are fenced too, so the
+    # backward pass gets the same one-fusion-per-operation structure.
+    return fence_p.bind(*primals), fence_p.bind(
+        *(ad.instantiate_zeros(t) for t in tangents)
+    )
+
+
+def _transpose(cts: Any, *args: Any) -> Any:
+    del args
+    return fence_p.bind(*(ad.instantiate_zeros(c) for c in cts))
+
+
+def _batch(args: Any, dims: Any) -> Any:
+    if dims[0] == dims[1]:
+        return fence_p.bind(*args), dims
+    size = next(a.shape[d] for a, d in zip(args, dims, strict=True) if d is not None)
+    args = [batching.bdim_at_front(a, d, size) for a, d in zip(args, dims, strict=True)]
+    return fence_p.bind(*args), (0, 0)
 
 
 ad.primitive_jvps[fence_p] = _jvp
-batching.primitive_batchers[fence_p] = lambda args, dims: (fence_p.bind(*args), dims)
+ad.primitive_transposes[fence_p] = _transpose
+batching.primitive_batchers[fence_p] = _batch
 
 
 def fence(x: Any) -> Any:

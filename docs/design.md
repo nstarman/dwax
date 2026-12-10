@@ -50,7 +50,8 @@ the double-word primitive that implements it.
 `DWTy(shape, dtype)`. That type lowers to two arrays of the component dtype,
 `hi` and `lo`, kept normalised (`hi == fl(hi + lo)`), which makes comparisons
 exact and cheap (lexicographic on `(hi, lo)`). To JAX's shape and dtype queries
-a `DoubleWord` reports the component dtype and its shape.
+a `DoubleWord` reports its shape and the component dtype, except that a float32
+`DoubleWord` reports float64 when `jax_enable_x64` is on.
 
 ```text
 { lambda ; a:dw32[8]. let
@@ -102,11 +103,12 @@ correction steps; `sqrt` is one Newton step from the component-precision root.
 by a further power of two, sum a Taylor series and square back; `log` and
 `log1p` take the component-precision logarithm `x0` and correct it with
 `log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
-by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are computed
-exactly at trace time. Sums use a balanced tree of double-word additions, so
-error grows like `log2(n) u²`. `dot_general` forms exact products in blocks
-along the contraction, sums each block pairwise, and accumulates the blocks in
-double-word, so memory stays bounded.
+by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are rounded
+to two or three words at trace time; `log` first reduces by the exponent,
+`log a = e ln 2 + log1p(m - 1)`. Sums use a balanced tree of double-word
+additions, so error grows like `log2(n) u²`. `dot_general` forms exact products
+in blocks along the contraction, sums each block pairwise, and accumulates the
+blocks in double-word, so memory stays bounded.
 
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the

@@ -51,8 +51,9 @@ one kernel for minutes. Each double-word operation therefore ends in a fence, so
 it is one fusion. `lax.optimization_barrier` fences on accelerators, but XLA:CPU
 expands barriers before fusion, so there the fence is a conditional that XLA
 cannot fuse across or simplify away (it branches on whether `hi[0]` is NaN, and
-both branches return the pair unchanged). Inside Pallas kernels the fence is an
-identity.
+both branches return the pair unchanged). The CPU fence costs a little: a scalar
+read per operation, and under SPMD sharding on CPU that read is a broadcast of
+one element per operation. Inside Pallas kernels the fence is an identity.
 
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.
@@ -62,9 +63,9 @@ page.
 With `jax_enable_x64` on, a float32 `DoubleWord` reports `dtype=float64` to JAX,
 because its precision (about 48 bits) is far closer to float64's than float32's.
 Python constants and float64 arrays then reach `dwax` unrounded and are split
-exactly into two float32s, `jnp.finfo(x.dtype)` gives float64 tolerances, and
-`x.astype(jnp.float32)` rounds to `hi`. The component dtype is always available
-as `x.component_dtype`.
+into two float32s (about 49 bits, so a float64 keeps all but its last few bits),
+`jnp.finfo(x.dtype)` gives float64 tolerances, and `x.astype(jnp.float32)`
+rounds to `hi`. The component dtype is always available as `x.component_dtype`.
 
 Without x64, and for float16 or float64 components, a `DoubleWord` reports its
 component dtype. Then a Python constant such as the `0.1` in `x * 0.1` is
@@ -99,9 +100,17 @@ transcendental needs its own double-word algorithm (argument reduction plus a
 polynomial or Newton step, as in the QD library). `exp`, `expm1`, `log`,
 `log1p`, `sin` and `cos` have one, accurate to a few `u²` (about `1e-14`
 relative for float32 components, `1e-31` for float64) on well-scaled arguments.
-The reductions lose accuracy for huge arguments: `sin` and `cos` beyond about
-`2**(p/2)` (4096 for float32 components), where `k pi/2` is no longer exact in
-three words.
+`log` reduces by the exponent, so it stays accurate across the whole range.
+`sin` and `cos` stay accurate up to `|x|` of about `2**(p-2)` (about `4e6` for
+float32 components, `1e15` for float64); beyond that `k pi/2` is no longer exact
+in three words, and they return the plain component-precision value with
+`lo = 0`.
+
+Two more exceptions. Results near the bottom of the range (for example `exp` of
+a large negative number) lose `lo` to underflow, as described above. And
+`jax.grad` of `jnp.expm1` taken inside `quaxify` uses JAX's own rule `ans + 1`,
+which cancels for `x` far below zero; take the gradient outside `quaxify` (on
+the `DoubleWord` function) to get dwax's `exp(x)` rule.
 
 ## Cost
 

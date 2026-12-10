@@ -73,11 +73,17 @@ def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
     """Make a hijax leaf for `x`, cast to `dtype` and broadcast to `shape`."""
     if isinstance(x, DoubleWord) and x.component_dtype == jnp.dtype(dtype):
         leaf = x.leaf
-    elif isinstance(x, DoubleWord):  # narrower components: re-split hi + lo
+    elif isinstance(x, DoubleWord) and jnp.finfo(x.component_dtype).nmant < (
+        jnp.finfo(dtype).nmant
+    ):  # narrower components: widen (exact) and renormalise
         hi, lo = prims.unpack(x.leaf)
-        wide = hi.astype(dtype) + lo.astype(dtype)
-        rest = (lo.astype(dtype) - (wide - hi.astype(dtype))).astype(dtype)
-        leaf = prims.pack(wide, rest, normalize=True)
+        leaf = prims.pack(hi.astype(dtype), lo.astype(dtype), normalize=True)
+    elif isinstance(x, DoubleWord):  # wider components: round to two words
+        hi, lo = prims.unpack(x.leaf)
+        h = hi.astype(dtype)
+        # hi - h is exact in the wide dtype; add lo there, then split again.
+        r = (hi - h.astype(hi.dtype)) + lo
+        leaf = prims.pack(h, r.astype(dtype), normalize=True)
     else:
         hi, lo = _split_plain(x, dtype)
         # Hide the parts from XLA's algebraic simplifier: with a constant

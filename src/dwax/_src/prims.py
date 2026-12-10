@@ -64,7 +64,7 @@ def _pair(x: DW) -> ops.Pair:
 
 
 def _dw(p: ops.Pair) -> DW:
-    # One XLA fusion per operation; see `ops.fence`.
+    # One XLA fusion per operation; see `fence.py`.
     return DW(*fence(p))
 
 
@@ -254,8 +254,8 @@ class Elementwise(HiPrim):
                 return _zero_like(_ty(x))
             case "exp":
                 return mul(out, t[0])
-            case "expm1":
-                return mul(add(out, _ones_like(x)), t[0])
+            case "expm1":  # exp(x), not out + 1, which cancels for x << 0
+                return mul(elementwise("exp", x), t[0])
             case "log":
                 return div(t[0], x)
             case "log1p":
