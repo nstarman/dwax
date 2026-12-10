@@ -356,30 +356,66 @@ def _(x: DoubleInt, padding_value: IOperand, /, *, padding_config: Any) -> Doubl
     )
 
 
+# Indexing. Each rule takes any mix of plain and `DoubleInt` operands: a
+# `DoubleInt` index becomes a plain integer of the type it reports (indices fit),
+# and a plain operand or update meeting a `DoubleInt` one is lifted to a pair.
+
+
+def _index(i: IOperand) -> Any:
+    if isinstance(i, DoubleInt):
+        return intops.to_wide(i.pair(), i.dtype)
+    return i
+
+
+def _values(*vs: IOperand) -> list[Any]:
+    if not _any_dint(vs):
+        return list(vs)
+    dtype = component_of(*vs)
+    return [v if isinstance(v, DoubleInt) else DoubleInt(*lift(v, dtype)) for v in vs]
+
+
 @quax.register(lax.dynamic_slice_p)
-def _(x: DoubleInt, /, *indices: ArrayLike, slice_sizes: Any) -> DoubleInt:
+def _(x: IOperand, /, *indices: IOperand, slice_sizes: Any) -> Any:
+    idx = [_index(i) for i in indices]
+    if not isinstance(x, DoubleInt):
+        return lax.dynamic_slice_p.bind(x, *idx, slice_sizes=slice_sizes)
     return DoubleInt(
-        lax.dynamic_slice_p.bind(x.hi, *indices, slice_sizes=slice_sizes),
-        lax.dynamic_slice_p.bind(x.lo, *indices, slice_sizes=slice_sizes),
+        lax.dynamic_slice_p.bind(x.hi, *idx, slice_sizes=slice_sizes),
+        lax.dynamic_slice_p.bind(x.lo, *idx, slice_sizes=slice_sizes),
     )
 
 
 @quax.register(lax.dynamic_update_slice_p)
-def _(x: DoubleInt, update: IOperand, /, *indices: ArrayLike) -> DoubleInt:
+def _(x: IOperand, update: IOperand, /, *indices: IOperand) -> Any:
+    idx = [_index(i) for i in indices]
+    x, update = _values(x, update)
+    if not isinstance(x, DoubleInt):
+        return lax.dynamic_update_slice_p.bind(x, update, *idx)
     u = lift(update, x.component_dtype)
     return DoubleInt(
-        lax.dynamic_update_slice_p.bind(x.hi, u.hi, *indices),
-        lax.dynamic_update_slice_p.bind(x.lo, u.lo, *indices),
+        lax.dynamic_update_slice_p.bind(x.hi, u.hi, *idx),
+        lax.dynamic_update_slice_p.bind(x.lo, u.lo, *idx),
     )
 
 
 @quax.register(lax.gather_p)
-def _(x: DoubleInt, indices: ArrayLike, /, *, fill_value: Any, **params: Any) -> Any:
+def _(x: IOperand, indices: IOperand, /, *, fill_value: Any, **params: Any) -> Any:
+    indices = _index(indices)
+    if not isinstance(x, DoubleInt):
+        return lax.gather_p.bind(x, indices, fill_value=fill_value, **params)
     # A fill value (for out-of-bounds indices) is a wide integer: split it.
+    # jnp's default fill is its reported dtype's min (or max); where that is
+    # narrower than the pair (an int32-word pair with x64 off), use the pair's.
+    p = x.pair()
     if fill_value is None:
         fh = fl = None
     else:
-        f = _scalar(int(fill_value), x.pair())
+        v = int(fill_value)
+        info = jnp.iinfo(x.dtype)
+        if info.bits < 2 * p.bits and v in {info.min, info.max}:
+            f = _min_value(p) if v == info.min else _max_value(p)
+        else:
+            f = _scalar(v, p)
         fh, fl = f.hi.item(), f.lo.item()
     return DoubleInt(
         lax.gather_p.bind(x.hi, indices, fill_value=fh, **params),
@@ -388,13 +424,29 @@ def _(x: DoubleInt, indices: ArrayLike, /, *, fill_value: Any, **params: Any) ->
 
 
 @quax.register(lax.scatter_p)
-def _(x: DoubleInt, indices: ArrayLike, updates: IOperand, /, **params: Any) -> Any:
-    # Plain scatter replaces elements, so each word scatters on its own. Its
-    # `update_jaxpr` is unused (None in recent JAX).
+def _(x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any) -> Any:
+    indices = _index(indices)
+    x, updates = _values(x, updates)
+    if not isinstance(x, DoubleInt):
+        return lax.scatter_p.bind(x, indices, updates, **params)
     u = lift(updates, x.component_dtype)
+    if params.get("unique_indices") or u.hi.size == 0:
+        # Plain scatter replaces elements, so each word can scatter on its own.
+        return DoubleInt(
+            lax.scatter_p.bind(x.hi, indices, u.hi, **params),
+            lax.scatter_p.bind(x.lo, indices, u.lo, **params),
+        )
+    # With repeated indices XLA may pick a different winner for each word, so
+    # scatter the updates' positions once and take both words from the winner.
+    pos = jnp.arange(u.hi.size, dtype=jnp.int32).reshape(u.hi.shape)
+    won = lax.scatter_p.bind(
+        jnp.full(x.hi.shape, -1, jnp.int32), indices, pos, **params
+    )
+    take = won >= 0
+    at = jnp.where(take, won, 0)
     return DoubleInt(
-        lax.scatter_p.bind(x.hi, indices, u.hi, **params),
-        lax.scatter_p.bind(x.lo, indices, u.lo, **params),
+        jnp.where(take, u.hi.ravel()[at], x.hi),
+        jnp.where(take, u.lo.ravel()[at], x.lo),
     )
 
 

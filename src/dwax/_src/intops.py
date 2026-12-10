@@ -51,8 +51,12 @@ def unsigned_of(dtype: Any) -> Any:
 
 def component_for(dtype: Any) -> Any:
     """Return the narrowest word dtype whose pair holds every value of `dtype`."""
-    width = jnp.dtype(dtype).itemsize * 8
-    return jnp.dtype(f"int{min(max(width // 2, 8), 64)}")
+    dtype = jnp.dtype(dtype)
+    width = dtype.itemsize * 8
+    if jnp.issubdtype(dtype, jnp.signedinteger):
+        width //= 2  # int64 values fit int32 pairs
+    # Unsigned (and bool) values need one bit more than half: whole words.
+    return jnp.dtype(f"int{min(max(width, 8), 64)}")
 
 
 def signed_of(dtype: Any) -> Any:

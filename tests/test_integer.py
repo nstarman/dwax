@@ -383,9 +383,8 @@ def test_out_of_bounds_gather_fill(comp):
     out = quax.quaxify(lambda x: x.at[jnp.array([1, 7])].get(mode="fill"))(
         make(a, comp)
     )
-    # The fill value is the presented dtype's: jnp chose it.
-    want = int(np.iinfo(make(a, comp).dtype).min)
-    assert ints(out) == [a[1], want]
+    # The pair's minimum, even where the reported dtype is narrower.
+    assert ints(out) == [a[1], -(1 << (bits(comp) - 1))]
 
 
 # ---------------------------------------------------------------------------
@@ -556,6 +555,53 @@ def test_from_numpy_rejects():
         DoubleInt.from_numpy(np.array([1, 2.5], dtype=object))
     with jax.enable_x64(False), pytest.raises(TypeError, match="x64"):
         DoubleInt.from_numpy(np.array([2**40]), dtype=jnp.int64)
+
+
+def test_scatter_repeated_indices(comp):
+    a = values(comp, n=20)[:6]
+    u = [a[3], a[4], a[5]]
+    out = jax.jit(quax.quaxify(lambda x, u: x.at[jnp.array([0, 0, 2])].set(u)))(
+        make(a, comp), make(u, comp)
+    )
+    got = ints(out)
+    assert got[0] in {u[0], u[1]}  # both words from one update
+    assert got[1:] == [a[1], u[2], *a[3:]]
+
+
+def test_plain_operands_with_doubleint_indices_and_updates(comp):
+    w = bits(comp)
+    big = wrap(1 << (w - 2), w)
+    n = make([big], comp)
+    i = make([1, 2], comp)
+
+    @quax.quaxify
+    def f(a, n, i):
+        return a.at[0].set(n[0]), a[i], jax.lax.dynamic_update_slice(a, n, (i[0],))
+
+    a = jnp.arange(4, dtype=n.dtype)  # the reported dtype, so jnp casts nothing
+    s, g, d = f(a, n, i)
+    assert ints(s) == [big, 1, 2, 3]
+    assert ints(g) == [1, 2]
+    assert ints(d) == [0, big, 2, 3]
+
+
+def test_unsigned_plain_operand_in_dot():
+    dn = (((0,), (0,)), ((), ()))
+    a = DoubleInt.from_numpy(np.array([1, 1]), jnp.int16)
+    b = jnp.array([2**32 - 1, 1], jnp.uint32)
+    out = quax.quaxify(lambda a, b: jax.lax.dot_general(a, b, dn))(a, b)
+    assert ints(out) == [2**32]
+
+
+def test_conversion_guards():
+    x = DoubleInt.from_numpy(np.array([5, -7]), jnp.int16)
+    with pytest.raises(TypeError, match="cannot hold"):
+        x.to_doubleword(jnp.float16)
+    with jax.enable_x64(False):
+        with pytest.raises(TypeError, match="x64"):
+            DoubleInt.from_doubleword(DoubleWord(2.0**40), dtype=jnp.int64)
+        with pytest.raises(TypeError, match="x64"):
+            DoubleInt.from_int(jnp.array([1]), dtype=jnp.int64)
 
 
 def test_unsupported_primitive_raises(comp):

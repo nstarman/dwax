@@ -104,7 +104,11 @@ for the full width.
 
 **Cost.** Addition and comparisons are a handful of word operations;
 multiplication about a dozen. Division and remainder are `2N` (64) sequential
-steps of long division, so they are far slower than a native division.
+steps of long division, so they are far slower than a native division, and
+`//` and `%` each run it twice (once for the quotient, once for the remainder).
+`.at[].set` with indices that may repeat scatters the updates' positions and
+then gathers both words from the winner, so the two words always come from the
+same update; pass `unique_indices=True` to skip that.
 `dot_general` forms every product at once, `(B, M, K, N)` of them, so its memory
 grows with the contracted size: fine for index arithmetic, not for large integer
 matrix products.

@@ -116,6 +116,7 @@ class DoubleInt(ArrayValue):
 
         Values wider than the pair wrap, as an integer conversion would.
         """
+        _check_x64(dtype)
         return cls(*intops.from_plain(x, dtype))
 
     @classmethod
@@ -173,6 +174,7 @@ class DoubleInt(ArrayValue):
             x = DoubleWord(x)
         comp = x.component_dtype
         s = jnp.dtype(f"int{comp.itemsize * 8}") if dtype is None else jnp.dtype(dtype)
+        _check_x64(s)
         leaf = x.leaf
         if rounding == "trunc":
             # Toward zero: floor for x >= 0, -floor(-x) below. hi carries the sign.
@@ -252,7 +254,7 @@ class DoubleInt(ArrayValue):
         f = jnp.dtype(dtype)
         n = self.component_dtype.itemsize * 8
         half = n // 2
-        if half > jnp.finfo(f).nmant + 1:
+        if half > jnp.finfo(f).nmant + 1 or 2.0 ** (n + half) > float(jnp.finfo(f).max):
             msg = f"{f} words cannot hold the {half}-bit limbs of a {n}-bit pair"
             raise TypeError(msg)
         u = intops.unsigned_of(self.component_dtype)
