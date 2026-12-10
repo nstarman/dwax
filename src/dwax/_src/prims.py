@@ -38,8 +38,9 @@ import numpy as np
 from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
-from . import ops
+from . import ops, transcendental
 from .eft import two_sum
+from .fence import fence
 from .hitype import DW, DWSpec, DWTy
 
 # ---------------------------------------------------------------------------
@@ -63,7 +64,8 @@ def _pair(x: DW) -> ops.Pair:
 
 
 def _dw(p: ops.Pair) -> DW:
-    return DW(p.hi, p.lo)
+    # One XLA fusion per operation; see `fence.py`.
+    return DW(*fence(p))
 
 
 def _float0_zeros(aval: Any) -> Any:
@@ -114,7 +116,9 @@ class Pack(HiPrim):
 
     def expand(self, hi: Any, lo: Any) -> DW:
         if self.normalize:
-            return DW(*two_sum(jnp.asarray(hi), jnp.asarray(lo)))
+            s, e = two_sum(jnp.asarray(hi), jnp.asarray(lo))
+            # An infinite (e.g. out-of-range) value gets lo = 0, not NaN.
+            return DW(s, jnp.where(jnp.isfinite(s), e, jnp.zeros_like(e)))
         return DW(hi, lo)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
@@ -200,6 +204,13 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "abs": ops.abs,
     "sqrt": ops.sqrt,
     "sign": ops.sign,
+    "exp": transcendental.exp,
+    "expm1": transcendental.expm1,
+    "log": transcendental.log,
+    "log1p": transcendental.log1p,
+    "sin": transcendental.sin,
+    "cos": transcendental.cos,
+    "floor": transcendental.floor,
 }
 
 
@@ -223,7 +234,7 @@ class Elementwise(HiPrim):
             return _dw(ops.integer_pow(pairs[0], self.n))
         return _dw(_UNARY[op](pairs[0]))
 
-    def _tangent(  # noqa: C901, PLR0911  # one branch per op
+    def _tangent(  # noqa: C901, PLR0911, PLR0912  # one branch per op
         self, primals: Sequence[Any], out: Any, tangents: Sequence[Any]
     ) -> Any:
         op, t = self.op, [instantiate_zeros(t) for t in tangents]
@@ -241,8 +252,20 @@ class Elementwise(HiPrim):
                 return neg(t[0])
             case "abs":
                 return mul(sign(x), t[0])
-            case "sign":
+            case "sign" | "floor":
                 return _zero_like(_ty(x))
+            case "exp":
+                return mul(out, t[0])
+            case "expm1":  # exp(x), not out + 1, which cancels for x << 0
+                return mul(elementwise("exp", x), t[0])
+            case "log":
+                return div(t[0], x)
+            case "log1p":
+                return div(t[0], add(x, _ones_like(x)))
+            case "sin":
+                return mul(elementwise("cos", x), t[0])
+            case "cos":
+                return neg(mul(elementwise("sin", x), t[0]))
             case "sqrt":
                 return div(t[0], add(out, out))
             case "ipow":
@@ -286,6 +309,11 @@ class Elementwise(HiPrim):
             _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
         ]
         return elementwise(self.op, *args, n=self.n), DWSpec()
+
+
+def _ones_like(x: DW) -> DW:
+    aval = _ty(x)
+    return pack(jnp.ones(aval.shape, aval.dtype), jnp.zeros(aval.shape, aval.dtype))
 
 
 def _scale(x: DW, c: int) -> DW:
@@ -450,7 +478,11 @@ class Linear(HiPrim):
                 [next(it) if m else p for p, m in zip(plain, mask, strict=True)]
             )
 
-        zeros = [jnp.zeros(a.shape, a.dtype) for a in dw_avals]
+        # Trace at the dtype a DoubleWord presents (float64 for float32
+        # components under x64), which is what the cotangent will present.
+        from .core import _presented  # noqa: PLC0415  # circular
+
+        zeros = [jnp.zeros(a.shape, _presented(a.dtype)) for a in dw_avals]
         _, f_vjp = jax.vjp(f, *zeros)
         cts = quaxify(f_vjp)(DoubleWord(instantiate_zeros(g)))
         cts_it = iter(cts)

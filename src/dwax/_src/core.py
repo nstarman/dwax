@@ -5,13 +5,23 @@ __all__ = ("DoubleWord",)
 
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 import numpy as np
+from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
 from .prims import pack, unpack
+
+
+def _presented(component: Any) -> Any:
+    """Return the dtype a `DoubleWord` of these components reports to JAX."""
+    component = jnp.dtype(component)
+    if component == jnp.float32 and jax.config.read("jax_enable_x64"):
+        return jnp.dtype(jnp.float64)
+    return component
 
 
 class DoubleWord(HiValue):
@@ -23,8 +33,9 @@ class DoubleWord(HiValue):
     exponent range is the component dtype's: this extends precision, not
     range.
 
-    To JAX code, a `DoubleWord` looks like an array of its component dtype and
-    shape, so `quax.quaxify`-ed JAX code runs on it unchanged. Underneath, it
+    To JAX code, a `DoubleWord` looks like an array of its shape and of its
+    component dtype (float64 for float32 components when x64 is on; see
+    `aval`), so `quax.quaxify`-ed JAX code runs on it unchanged. Underneath, it
     holds one hijax value whose type, ``dw32[...]`` or ``dw64[...]``, shows up
     in jaxprs, and whose tangents and cotangents are double-word numbers too.
 
@@ -106,6 +117,27 @@ class DoubleWord(HiValue):
         hi = x.astype(np_dtype)
         lo = (x - hi.astype(x.dtype)).astype(np_dtype)
         return cls(jnp.asarray(hi), jnp.asarray(lo))
+
+    # ------------------------------------------------------------------
+    # Type
+
+    @property
+    def component_dtype(self) -> Any:
+        """The dtype of ``hi`` and ``lo``."""
+        return jnp.dtype(jax.typeof(self.leaf).dtype)
+
+    def aval(self) -> Any:
+        """Return the array type JAX sees.
+
+        With ``jax_enable_x64`` on, a float32 `DoubleWord` presents itself as
+        float64: its precision is far closer to float64's than float32's, so
+        Python constants and float64 arrays then reach dwax unrounded and are
+        split into two words (about 49 bits), and ``jnp.finfo(x.dtype)``
+        tolerances fit. Otherwise, and for other component dtypes, it reports
+        its component dtype.
+        """
+        ty = jax.typeof(self.leaf)
+        return jax_core.ShapedArray(ty.shape, _presented(ty.dtype))
 
     # ------------------------------------------------------------------
     # Components

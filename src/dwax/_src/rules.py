@@ -35,7 +35,9 @@ Operand = DoubleWord | ArrayLike
 
 
 def _dtype_of(*xs: Operand) -> Any:
-    return next(x.dtype for x in xs if isinstance(x, DoubleWord))
+    """Return the widest component dtype among the `DoubleWord` operands."""
+    dts = [x.component_dtype for x in xs if isinstance(x, DoubleWord)]
+    return max(dts, key=lambda d: jnp.finfo(d).nmant)
 
 
 def _split_plain(x: Any, dtype: Any) -> tuple[Any, Any]:
@@ -68,8 +70,20 @@ def _split_plain(x: Any, dtype: Any) -> tuple[Any, Any]:
 
 def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
     """Make a hijax leaf for `x`, cast to `dtype` and broadcast to `shape`."""
-    if isinstance(x, DoubleWord):
+    if isinstance(x, DoubleWord) and x.component_dtype == jnp.dtype(dtype):
         leaf = x.leaf
+    elif isinstance(x, DoubleWord) and jnp.finfo(x.component_dtype).nmant < (
+        jnp.finfo(dtype).nmant
+    ):  # narrower components: widen (exact) and renormalise
+        hi, lo = prims.unpack(x.leaf)
+        leaf = prims.pack(hi.astype(dtype), lo.astype(dtype), normalize=True)
+    elif isinstance(x, DoubleWord):  # wider components: round to two words
+        hi, lo = prims.unpack(x.leaf)
+        h = hi.astype(dtype)
+        # hi - h is exact in the wide dtype; add lo there, then split again.
+        r = (hi - h.astype(hi.dtype)) + lo
+        r = jnp.where(jnp.isfinite(h), r, jnp.zeros_like(r))  # out of range: +-inf
+        leaf = prims.pack(h, r.astype(dtype), normalize=True)
     else:
         hi, lo = _split_plain(x, dtype)
         # Hide the parts from XLA's algebraic simplifier: with a constant
@@ -132,10 +146,24 @@ for _prim, _op in [
     (lax.abs_p, "abs"),
     (lax.sign_p, "sign"),
     (lax.sqrt_p, "sqrt"),
+    (lax.exp_p, "exp"),
+    (lax.expm1_p, "expm1"),
+    (lax.log_p, "log"),
+    (lax.log1p_p, "log1p"),
+    (lax.sin_p, "sin"),
+    (lax.cos_p, "cos"),
+    (lax.floor_p, "floor"),
 ]:
     quax.register(_prim, unwrap=DoubleWord)(
         lambda x, _op=_op: prims.elementwise(_op, x)
     )
+
+quax.register(lax.ceil_p, unwrap=DoubleWord)(
+    lambda x: prims.neg(prims.elementwise("floor", prims.neg(x)))
+)
+quax.register(lax.clamp_p, unwrap=DoubleWord)(
+    lambda lo, x, hi: prims.elementwise("min", prims.elementwise("max", x, lo), hi)
+)
 
 if hasattr(lax, "square_p"):
     quax.register(lax.square_p, unwrap=DoubleWord)(lambda x: prims.mul(x, x))
@@ -261,7 +289,7 @@ if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
 
 @quax.register(lax.pad_p)
 def _(x: DoubleWord, padding_value: Operand, /, *, padding_config: Any) -> DoubleWord:
-    pv = _lift(padding_value, x.dtype)
+    pv = _lift(padding_value, x.component_dtype)
     config = tuple(tuple(int(i) for i in c) for c in padding_config)
     return DoubleWord(prims.linear(lax.pad_p, x.leaf, pv, padding_config=config))
 
@@ -286,7 +314,7 @@ def _(x: DoubleWord, /, *indices: ArrayLike, slice_sizes: Any) -> DoubleWord:
 
 @quax.register(lax.dynamic_update_slice_p)
 def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike) -> DoubleWord:
-    u = _lift(update, x.dtype)
+    u = _lift(update, x.component_dtype)
     return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *indices))
 
 
@@ -297,8 +325,10 @@ def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike) -> DoubleWord:
 @quax.register(lax.convert_element_type_p)
 def _(x: DoubleWord, /, *, new_dtype: Any, **params: Any) -> DoubleWord | Array:
     hi, lo = prims.unpack(x.leaf)
-    if jnp.dtype(new_dtype) == hi.dtype:
+    if jnp.dtype(new_dtype) == x.dtype:
         return x  # `jnp` inserts no-op casts freely; stay a DoubleWord.
+    if jnp.dtype(new_dtype) == hi.dtype:  # presented wider: round to hi
+        return hi
     if jnp.issubdtype(new_dtype, jnp.floating) and (
         jnp.finfo(new_dtype).nmant > jnp.finfo(hi.dtype).nmant
     ):  # widening: the sum is (nearly) exact in the wider type

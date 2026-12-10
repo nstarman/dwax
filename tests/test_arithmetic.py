@@ -1,4 +1,6 @@
 # Copyright (c) 2026, Nathaniel Starkman.
+from decimal import Decimal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -75,8 +77,8 @@ def test_mixed_with_plain_array(dtype):
 
 
 def test_wider_array_promotes_like_jax():
-    # float32 parts times a float64 array: JAX promotes to float64, and the
-    # DoubleWord widens to a plain float64 array (its sum, nearly exact).
+    # Under x64 a float32 DoubleWord presents itself as float64, so a float64
+    # array meets it unrounded and is split exactly into float32 parts.
     jax.config.update("jax_enable_x64", True)
     try:
         x = DoubleWord.from_parts(
@@ -84,10 +86,11 @@ def test_wider_array_promotes_like_jax():
         )
         c = jnp.asarray([0.1, 0.2, 0.3], jnp.float64)
         out = quax.quaxify(lambda x, c: x * c)(x, c)
-        assert not isinstance(out, DoubleWord)
+        assert isinstance(out, DoubleWord)
         assert out.dtype == jnp.float64
-        expected = (np.float64(x.hi) + np.float64(x.lo)) * np.asarray(c)
-        np.testing.assert_allclose(np.asarray(out), expected, rtol=1e-15)
+        assert out.component_dtype == jnp.float32
+        xd, cd = to_dec(x), [Decimal(float(v)) for v in np.asarray(c)]
+        assert max_rel_err(out, [a * b for a, b in zip(xd, cd)]) < 1e-13
     finally:
         jax.config.update("jax_enable_x64", False)
 
