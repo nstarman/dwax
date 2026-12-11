@@ -65,7 +65,8 @@ class DoubleInt(ArrayValue):
     type and the fusion fences that `DoubleWord` needs buy nothing here.
 
     A primitive without a rule raises rather than silently truncating to the
-    component width. Leave the type on purpose with `to_numpy` or `astype`.
+    component width. Leave the type on purpose with `to_numpy`, or with
+    `astype` to a dtype other than the one it reports.
 
     Parameters
     ----------
@@ -119,15 +120,25 @@ class DoubleInt(ArrayValue):
         hi, lo = jnp.broadcast_arrays(hi, lo)
         self.words = jnp.stack([hi, jax.lax.bitcast_convert_type(lo, hi.dtype)], -1)
 
+    def _words(self) -> Array:
+        w = self.words
+        if w.ndim == 0 or w.shape[-1] != 2:  # e.g. vmap mapped the word axis
+            msg = (
+                f"DoubleInt words must end in an axis of 2, got {w.shape}: give "
+                "jax.vmap axes below the DoubleInt's own rank"
+            )
+            raise ValueError(msg)
+        return w
+
     @property
     def hi(self) -> Array:
         """The signed high word."""
-        return self.words[..., 0]
+        return self._words()[..., 0]
 
     @property
     def lo(self) -> Array:
         """The unsigned low word."""
-        w = self.words[..., 1]
+        w = self._words()[..., 1]
         return jax.lax.bitcast_convert_type(w, intops.unsigned_of(w.dtype))
 
     # ------------------------------------------------------------------
@@ -235,7 +246,7 @@ class DoubleInt(ArrayValue):
         reports float32.
         """
         return jax_core.ShapedArray(
-            self.words.shape[:-1], presented_int(self.words.dtype)
+            self._words().shape[:-1], presented_int(self.words.dtype)
         )
 
     def pair(self) -> IPair:

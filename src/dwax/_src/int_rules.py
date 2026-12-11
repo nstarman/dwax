@@ -170,6 +170,11 @@ quax.register(lax.reduce_and_p, unwrap=DoubleInt)(
         x, axes, lambda a, b: IPair(a.hi & b.hi, a.lo & b.lo), _scalar(-1, x)
     )
 )
+quax.register(lax.reduce_xor_p, unwrap=DoubleInt)(
+    lambda x, *, axes, **_: _reduce(
+        x, axes, lambda a, b: IPair(a.hi ^ b.hi, a.lo ^ b.lo), _scalar(0, x)
+    )
+)
 quax.register(lax.reduce_or_p, unwrap=DoubleInt)(
     lambda x, *, axes, **_: _reduce(
         x, axes, lambda a, b: IPair(a.hi | b.hi, a.lo | b.lo), _scalar(0, x)

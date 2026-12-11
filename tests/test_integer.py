@@ -703,6 +703,21 @@ def test_python_int_high_word_takes_the_low_words_width():
         assert ints(x) == [7]
 
 
+def test_xor_reduce(comp):
+    a = values(comp, n=20)
+    out = quax.quaxify(lambda x: jnp.bitwise_xor.reduce(x, axis=0))(make(a, comp))
+    acc = 0
+    for v in a:
+        acc ^= v
+    assert ints(out) == [acc]
+
+
+def test_vmap_over_the_word_axis_raises():
+    x = make([1, 2, 3], "int32")
+    with pytest.raises(ValueError, match="axis of 2"):
+        jax.vmap(quax.quaxify(lambda v: v * 2), in_axes=1)(x).to_numpy()
+
+
 def test_unsupported_primitive_raises(comp):
     x = make([1, 2, 3], comp)
     with pytest.raises(RuntimeError, match="No dwax rule"):

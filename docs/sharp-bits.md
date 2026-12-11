@@ -92,7 +92,9 @@ constants with `DoubleInt.from_numpy`. An out-of-bounds gather (`mode="fill"`)
 fills with the pair's minimum (or maximum) where `jnp` passes the reported
 dtype's, so with x64 off an explicit `fill_value` of int32's min or max also
 becomes int64's. Likewise int64 words (an int128, with
-x64) report int64, so `astype(jnp.int64)` leaves all 128 bits in place.
+x64) report int64, so `astype(jnp.int64)` leaves all 128 bits in place, and
+int32 words with x64 on report int64, so there too `astype(jnp.int64)` stays a
+`DoubleInt`. Leave the type with `to_numpy`, or `astype` to another dtype.
 
 **`jnp` widens small integers.** int8 and int16 words report int16 and int32.
 `jnp.sum` and `jnp.prod` widen those to the default integer, which turns the
@@ -111,9 +113,11 @@ for the full width.
 `DoubleInt` `x` (`jnp.zeros_like(x)` is a plain array). Starting from a plain
 integer is a carry mismatch error.
 
-**`vmap` axes are non-negative.** Both words live in one array with a
-trailing axis of 2, so `jax.vmap(..., in_axes=-1)` (or `out_axes=-1`) on a
-`DoubleInt` would map that word axis. Give non-negative axes.
+**`vmap` axes stay within the value.** Both words live in one array with a
+trailing axis of 2, so a `jax.vmap` axis on a `DoubleInt` must be non-negative
+and below its own rank: `in_axes=-1`, or an axis equal to the rank, would map
+the word axis. Where the result no longer ends in an axis of 2, reading it
+raises; otherwise it is wrong silently.
 
 **Conversions run outside `quaxify`.** `DoubleInt.from_doubleword` and
 `DoubleInt.to_doubleword` take and return the values themselves, so call them
