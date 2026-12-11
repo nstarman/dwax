@@ -90,6 +90,9 @@ class DoubleInt(ArrayValue):
     """The unsigned low word."""
 
     def __init__(self, hi: Any, lo: Any) -> None:
+        for w in (hi, lo):  # before jnp.asarray cuts 64-bit words to 32 bits
+            if isinstance(w, np.ndarray | np.generic):
+                _check_x64(w.dtype)
         hi = jnp.asarray(hi)
         if hi.dtype not in _COMPONENTS:
             msg = f"DoubleInt components must be int8/16/32/64, got {hi.dtype}"

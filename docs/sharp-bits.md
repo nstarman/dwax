@@ -88,7 +88,10 @@ A float32 `DoubleWord` combined with a float64 `DoubleWord` gives a float64
 float32 `DoubleWord` reports float32. Then `x.astype(jnp.int32)` is a no-op
 (it stays a `DoubleInt`; use `x.lo`, bit-cast, for the low word), and a Python
 integer constant in `x + c` must fit in an int32 before dwax sees it. Build wide
-constants with `DoubleInt.from_numpy`. Likewise int64 words (an int128, with
+constants with `DoubleInt.from_numpy`. An out-of-bounds gather (`mode="fill"`)
+fills with the pair's minimum (or maximum) where `jnp` passes the reported
+dtype's, so with x64 off an explicit `fill_value` of int32's min or max also
+becomes int64's. Likewise int64 words (an int128, with
 x64) report int64, so `astype(jnp.int64)` leaves all 128 bits in place.
 
 **`jnp` widens small integers.** int8 and int16 words report int16 and int32.

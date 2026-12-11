@@ -259,19 +259,27 @@ def _dot(lhs: IOperand, rhs: IOperand, dimension_numbers: Any) -> DoubleInt:
     return DoubleInt(*out)
 
 
-@quax.register(lax.dot_general_p)
-def _(lhs: DoubleInt, rhs: DoubleInt, /, *, dimension_numbers: Any, **_: Any) -> Any:
-    return _dot(lhs, rhs, dimension_numbers)
+def _dot_rule(lhs: Any, rhs: Any, dimension_numbers: Any, params: Any) -> Any:
+    out = _dot(lhs, rhs, dimension_numbers)
+    pref = params.get("preferred_element_type")
+    if pref is not None and jnp.dtype(pref) != out.dtype:
+        return _convert(out, pref)
+    return out
 
 
 @quax.register(lax.dot_general_p)
-def _(lhs: DoubleInt, rhs: ArrayLike, /, *, dimension_numbers: Any, **_: Any) -> Any:
-    return _dot(lhs, rhs, dimension_numbers)
+def _(lhs: DoubleInt, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+    return _dot_rule(lhs, rhs, dimension_numbers, kw)
 
 
 @quax.register(lax.dot_general_p)
-def _(lhs: ArrayLike, rhs: DoubleInt, /, *, dimension_numbers: Any, **_: Any) -> Any:
-    return _dot(lhs, rhs, dimension_numbers)
+def _(lhs: DoubleInt, rhs: ArrayLike, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+    return _dot_rule(lhs, rhs, dimension_numbers, kw)
+
+
+@quax.register(lax.dot_general_p)
+def _(lhs: ArrayLike, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+    return _dot_rule(lhs, rhs, dimension_numbers, kw)
 
 
 # ---------------------------------------------------------------------------
@@ -350,9 +358,10 @@ if hasattr(lax, "stack_p"):
 
 @quax.register(lax.pad_p)
 def _(x: DoubleInt, padding_value: IOperand, /, *, padding_config: Any) -> DoubleInt:
-    pv = lift(padding_value, x.component_dtype)
+    dtype = component_of(x, padding_value)
+    p, pv = lift(x, dtype), lift(padding_value, dtype)
     return DoubleInt(
-        lax.pad(x.hi, pv.hi, padding_config), lax.pad(x.lo, pv.lo, padding_config)
+        lax.pad(p.hi, pv.hi, padding_config), lax.pad(p.lo, pv.lo, padding_config)
     )
 
 
@@ -391,10 +400,11 @@ def _(x: IOperand, update: IOperand, /, *indices: IOperand) -> Any:
     x, update = _values(x, update)
     if not isinstance(x, DoubleInt):
         return lax.dynamic_update_slice_p.bind(x, update, *idx)
-    u = lift(update, x.component_dtype)
+    dtype = component_of(x, update)
+    p, u = lift(x, dtype), lift(update, dtype)
     return DoubleInt(
-        lax.dynamic_update_slice_p.bind(x.hi, u.hi, *idx),
-        lax.dynamic_update_slice_p.bind(x.lo, u.lo, *idx),
+        lax.dynamic_update_slice_p.bind(p.hi, u.hi, *idx),
+        lax.dynamic_update_slice_p.bind(p.lo, u.lo, *idx),
     )
 
 
@@ -429,7 +439,8 @@ def _(x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any) -> An
     x, updates = _values(x, updates)
     if not isinstance(x, DoubleInt):
         return lax.scatter_p.bind(x, indices, updates, **params)
-    u = lift(updates, x.component_dtype)
+    dtype = component_of(x, updates)
+    x, u = DoubleInt(*lift(x, dtype)), lift(updates, dtype)
     if params.get("unique_indices") or u.hi.size == 0:
         # Plain scatter replaces elements, so each word can scatter on its own.
         return DoubleInt(
@@ -482,6 +493,11 @@ def _(*operands: IOperand, dimension: int, is_stable: bool, num_keys: int) -> An
 
 @quax.register(lax.convert_element_type_p)
 def _(x: DoubleInt, /, *, new_dtype: Any, **params: Any) -> Any:
+    del params
+    return _convert(x, new_dtype)
+
+
+def _convert(x: DoubleInt, new_dtype: Any) -> Any:
     new = jnp.dtype(new_dtype)
     if new == x.dtype:
         return x  # `jnp` inserts no-op casts freely; stay a DoubleInt.

@@ -18,8 +18,9 @@ from jax import lax
 from jax.extend.core import Primitive
 from jaxtyping import Array, ArrayLike
 
-from . import prims
+from . import intops, prims
 from .core import DoubleWord
+from .dint import DoubleInt
 from .hitype import DW
 
 # `add_any`, used for cotangent accumulation; private, so look it up softly.
@@ -308,17 +309,26 @@ if hasattr(lax, "stop_gradient_p"):  # a primitive of its own in newer JAX
         )
 
 
+def _index(i: "ArrayLike | DoubleInt") -> Any:
+    # A `DoubleInt` index (the int64 stand-in) as a plain integer: indices fit.
+    return intops.to_wide(i.pair(), i.dtype) if isinstance(i, DoubleInt) else i
+
+
 @quax.register(lax.dynamic_slice_p)
-def _(x: DoubleWord, /, *indices: ArrayLike, slice_sizes: Any) -> DoubleWord:
+def _(
+    x: DoubleWord, /, *indices: ArrayLike | DoubleInt, slice_sizes: Any
+) -> DoubleWord:
+    idx = [_index(i) for i in indices]
     return DoubleWord(
-        prims.linear(lax.dynamic_slice_p, x.leaf, *indices, slice_sizes=slice_sizes)
+        prims.linear(lax.dynamic_slice_p, x.leaf, *idx, slice_sizes=slice_sizes)
     )
 
 
 @quax.register(lax.dynamic_update_slice_p)
-def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike) -> DoubleWord:
+def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike | DoubleInt) -> DoubleWord:
     u = _lift(update, x.component_dtype)
-    return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *indices))
+    idx = [_index(i) for i in indices]
+    return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *idx))
 
 
 # ---------------------------------------------------------------------------

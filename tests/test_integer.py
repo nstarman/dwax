@@ -604,6 +604,59 @@ def test_conversion_guards():
             DoubleInt.from_int(jnp.array([1]), dtype=jnp.int64)
 
 
+def test_from_float16_doubleword():
+    dw = DoubleWord.from_numpy(np.array([5.0, -7.5, 1000.0]), jnp.float16)
+    assert ints(DoubleInt.from_doubleword(dw)) == [5, -7, 1000]
+
+
+def test_doubleword_indexed_by_doubleint():
+    dw = DoubleWord.from_numpy(np.arange(6.0) / 3)
+    i = DoubleInt.from_numpy(np.array(4))
+    out = quax.quaxify(
+        lambda d, i: (d[i], jax.lax.dynamic_update_slice(d, d[:1], (i,)))
+    )(dw, i)
+    assert np.allclose(out[0].to_numpy(), 4 / 3)
+    assert np.allclose(out[1].to_numpy(), [0, 1 / 3, 2 / 3, 1, 0, 5 / 3])
+
+
+def test_dot_preferred_element_type():
+    dn = (((0,), (0,)), ((), ()))
+    a = DoubleInt.from_numpy(np.array([2, 3]))
+    b = jnp.array([4, 5], jnp.int32)
+    out = quax.quaxify(
+        lambda a, b: jax.lax.dot_general(a, b, dn, preferred_element_type=jnp.float32)
+    )(a, b)
+    # x64 off: the float stand-in, a DoubleWord.
+    assert isinstance(out, DoubleWord)
+    assert float(out.to_numpy()) == 23.0
+
+
+def test_init_refuses_64_bit_words_without_x64():
+    with jax.enable_x64(False), pytest.raises(TypeError, match="x64"):
+        DoubleInt(np.array([2**40], np.int64), np.array([1], np.uint64))
+
+
+def test_wider_updates_widen_the_operand():
+    x = DoubleInt.from_numpy(np.array([1, 2, 3]), jnp.int16)
+    u = DoubleInt.from_numpy(np.array([2**40]), jnp.int32)
+    with jax.enable_x64(True):
+        s, d, p = quax.quaxify(
+            lambda x, u: (
+                jax.lax.scatter(
+                    x,
+                    jnp.array([[1]]),
+                    u,
+                    jax.lax.ScatterDimensionNumbers((), (0,), (0,)),
+                ),
+                jax.lax.dynamic_update_slice(x, u, (2,)),
+                jax.lax.pad(x, u[0], [(1, 0, 0)]),
+            )
+        )(x, u)
+    assert ints(s) == [1, 2**40, 3]
+    assert ints(d) == [1, 2, 2**40]
+    assert ints(p) == [2**40, 1, 2, 3]
+
+
 def test_unsupported_primitive_raises(comp):
     x = make([1, 2, 3], comp)
     with pytest.raises(RuntimeError, match="No dwax rule"):

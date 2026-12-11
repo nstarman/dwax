@@ -466,6 +466,8 @@ def from_float(f: Any, sdtype: Any) -> IPair:
     """
     s, u = jnp.dtype(sdtype), unsigned_of(sdtype)
     n = s.itemsize * 8
+    if jnp.finfo(f.dtype).bits < 32:  # float16 cannot hold 2**N: widen (exact)
+        f = f.astype(jnp.float32)
     finite = jnp.isfinite(f)
     a = jnp.where(finite, jnp.abs(f), jnp.zeros_like(f))
     scale = np.array(2.0**n, f.dtype)
