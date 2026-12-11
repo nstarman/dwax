@@ -111,6 +111,10 @@ for the full width.
 `DoubleInt` `x` (`jnp.zeros_like(x)` is a plain array). Starting from a plain
 integer is a carry mismatch error.
 
+**`vmap` axes are non-negative.** Both words live in one array with a
+trailing axis of 2, so `jax.vmap(..., in_axes=-1)` (or `out_axes=-1`) on a
+`DoubleInt` would map that word axis. Give non-negative axes.
+
 **Conversions run outside `quaxify`.** `DoubleInt.from_doubleword` and
 `DoubleInt.to_doubleword` take and return the values themselves, so call them
 outside `quax.quaxify` (under `jax.jit` is fine). Inside, use `astype`.
@@ -134,7 +138,8 @@ same update; pass `unique_indices=True` to skip that.
 grows with the contracted size: fine for index arithmetic, not for large integer
 matrix products.
 
-**Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`, ...)
+**Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`,
+`.at[].apply`, ...)
 and the `lax` integer primitives not listed in the
 [overview](index.md#double-word-integers). Each raises rather than truncating to
 a word.

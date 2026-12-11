@@ -690,6 +690,19 @@ def test_searchsorted():
     assert ints(out) == [bisect.bisect_left(a, v) for v in q]
 
 
+def test_scatter_apply_raises():
+    x = make([5, 6], "int32")
+    with pytest.raises(NotImplementedError, match="apply"):
+        quax.quaxify(lambda x: x.at[0].apply(lambda v: v + 1))(x)
+
+
+def test_python_int_high_word_takes_the_low_words_width():
+    with jax.enable_x64(True):
+        x = DoubleInt(0, np.uint32(7))
+        assert x.component_dtype == jnp.int32
+        assert ints(x) == [7]
+
+
 def test_unsupported_primitive_raises(comp):
     x = make([1, 2, 3], comp)
     with pytest.raises(RuntimeError, match="No dwax rule"):

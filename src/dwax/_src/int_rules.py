@@ -448,6 +448,9 @@ def _(x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any) -> An
     x, updates = _values(x, updates)
     if not isinstance(x, DoubleInt):
         return lax.scatter_p.bind(x, indices, updates, **params)
+    if params.get("update_jaxpr") is not None:  # `.at[].apply(f)`
+        msg = "DoubleInt does not support .at[].apply; gather, apply, then .set"
+        raise NotImplementedError(msg)
     dtype = component_of(x, updates)
     x, u = DoubleInt(*lift(x, dtype)), lift(updates, dtype)
     if params.get("unique_indices") or u.hi.size == 0:

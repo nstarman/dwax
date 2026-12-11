@@ -96,6 +96,13 @@ class DoubleInt(ArrayValue):
         for w in (hi, lo):  # before jnp.asarray cuts 64-bit words to 32 bits
             if isinstance(w, np.ndarray | np.generic):
                 _check_x64(w.dtype)
+        lo_dtype = getattr(lo, "dtype", None)
+        if (
+            isinstance(hi, int)
+            and lo_dtype is not None
+            and jnp.issubdtype(lo_dtype, jnp.integer)
+        ):  # a Python int high word: take the width from the low word
+            hi = jnp.asarray(hi, intops.signed_of(lo_dtype))
         hi = jnp.asarray(hi)
         if hi.dtype not in _COMPONENTS:
             msg = f"DoubleInt components must be int8/16/32/64, got {hi.dtype}"
