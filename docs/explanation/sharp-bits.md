@@ -4,8 +4,9 @@
 
 Error-free transformations are exact only if evaluated as written. Three
 compiler rewrites break them, and `dwax` defends against each. The probes in
-`tests/test_backends.py` catch all three: run them on every new backend (GPU,
-TPU, Metal) before trusting results there.
+`tests/test_backends.py` catch all three; see
+[How to check dwax on a new backend](../how-to/check-a-new-backend.md) before
+trusting results on a GPU, TPU or Apple GPU.
 
 **FMA contraction.** LLVM (behind XLA:CPU, XLA:GPU and Triton) may fuse a
 rounded product into a following add or subtract. That breaks Dekker's
@@ -13,17 +14,17 @@ TwoProduct, which subtracts the rounded product back off. On x86,
 `jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
 20% of elements. So by default `dwax.eft.two_prod` never lets a rounded product
 enter an addition: it rounds each operand to its top `p // 2` bits with integer
-arithmetic on the bits ([`split_bits`](api/eft.md)), so both halves fit in
-`p // 2` bits and the four partial products are exact for every float dtype, and
-sums them with TwoSum. An FMA on an exact product changes nothing. The cost is
-about 24 flops (plus the rescaling selects below, about 1.25× in all) and an
-error term rounded at most twice: `p + e` equals `a * b` to `2**(1 - 2p)` (about
-7e-15 for float32). Operands are rescaled by powers of two where a partial
-product would otherwise overflow or flush to zero. The exact Veltkamp version,
-which relies on a select trick that is verified on XLA:CPU only, is an opt-in:
-`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton
-kernels, which contract multiply-adds by default. The choice is part of JAX's
-cache keys, so jitted functions re-trace when it changes.
+arithmetic on the bits ([`split_bits`](../reference/api/eft.md)), so both halves
+fit in `p // 2` bits and the four partial products are exact for every float
+dtype, and sums them with TwoSum. An FMA on an exact product changes nothing.
+The cost is about 24 flops (plus the rescaling selects below, about 1.25× in
+all) and an error term rounded at most twice: `p + e` equals `a * b` to
+`2**(1 - 2p)` (about 7e-15 for float32). Operands are rescaled by powers of two
+where a partial product would otherwise overflow or flush to zero. The exact
+Veltkamp version, which relies on a select trick that is verified on XLA:CPU
+only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
+inside Triton kernels, which contract multiply-adds by default. The choice is
+part of JAX's cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
@@ -72,8 +73,9 @@ component dtype is always available as `x.component_dtype`.
 Without x64, and for float16 or float64 components, a `DoubleWord` reports its
 component dtype. Then a Python constant such as the `0.1` in `x * 0.1` is
 rounded to that dtype before `dwax` sees it, and tolerances taken from
-`jnp.finfo(x.dtype)` stop at component accuracy. Build exact constants as a
-`DoubleWord` (`DoubleWord.from_numpy(0.1)`) and pass tolerances explicitly.
+`jnp.finfo(x.dtype)` stop at component accuracy.
+[How to keep constants at double-word precision](../how-to/keep-constants-exact.md)
+shows the way round both.
 
 ## Mixing component dtypes
 
@@ -143,8 +145,8 @@ size: fine for index arithmetic, not for large integer matrix products.
 
 **Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`,
 `.at[].apply`, ...) and the `lax` integer primitives not listed in the
-[overview](index.md#double-word-integers). Each raises rather than truncating to
-a word.
+[supported operations](../reference/supported.md#doubleint). Each raises rather
+than truncating to a word.
 
 ## Range is the component dtype's
 
@@ -162,43 +164,29 @@ help for well-scaled data on hardware with no float32.
 
 ## Every function needs an algorithm
 
-`materialise()` raises on purpose, so `jnp.tanh(x)` is an error. Each
-transcendental needs its own double-word algorithm (argument reduction plus a
-polynomial or Newton step, as in the QD library). `exp`, `expm1`, `log`,
-`log1p`, `log2`, `sin` and `cos` have one, accurate to a few `u²` (about `1e-14`
-relative for float32 components, `1e-31` for float64) on well-scaled arguments.
-`log` reduces by the exponent, so it stays accurate across the whole range.
-`sin` and `cos` stay accurate up to `|x|` of about `2**(p-2)` (about `4e6` for
-float32 components, `1e15` for float64); beyond that `k pi/2` is no longer exact
-in three words, and they return the plain component-precision value with
-`lo = 0`. Near their zeros (`x` close to a multiple of `pi/2`) the error of
-`sin` and `cos` stays about `u²` in absolute terms but grows in relative terms,
-because `pi` is held to three words.
+`materialise()` raises on purpose, so `jnp.tanh(x)` is an error rather than a
+float32 answer. A double-word function cannot be had by composing component
+functions: each transcendental needs its own algorithm, an argument reduction
+plus a polynomial or a Newton step, as in the QD library, and constants held to
+two or three words. [Algorithms](algorithms.md) describes the ones dwax has, and
+[Supported operations](../reference/supported.md) lists them with their accuracy
+and range.
 
-Two more exceptions. Results near the bottom of the range (for example `exp` of
-a large negative number) lose `lo` to underflow, as described above. And
-`jax.grad` of `jnp.expm1` taken inside `quaxify` uses JAX's own rule
-`expm1(x) + 1`, which cancels for `x` far below zero; take the gradient outside
-`quaxify` (on the `DoubleWord` function) to get dwax's `exp(x)` rule.
-
-Some `jax.numpy` functions are built from supported primitives and a constant,
-so they run without raising but only at the constant's precision: `jnp.log2`,
-`jnp.log10` and `jnp.deg2rad` divide or multiply by a constant such as `log(2)`
-computed in the dtype the `DoubleWord` reports. Write them with a `DoubleWord`
-constant instead, for example `jnp.log(x) / DoubleWord.from_numpy(np.log(2))`
-with a float64 or better value of the constant.
-
-Gradients through `jnp.concatenate`, `jnp.roll` and `lax.dynamic_slice` of a
-`DoubleWord` are not supported yet and raise.
+The same reasoning explains a quieter failure. Some `jax.numpy` functions are
+built from supported primitives and a constant, so they run without raising but
+only at the constant's precision: `jnp.log2` divides by `log(2)` computed in the
+dtype the `DoubleWord` reports. Nothing raises, because every primitive had a
+rule; the precision was lost before dwax saw the constant.
 
 ## Cost
 
 A double-word operation is roughly 10 to 40 component operations. Measured on
 XLA:CPU with float32 components, against native float64: an elementwise multiply
 was 2 to 3.5× slower, a division about 9×, and a large sum about 24× (the
-pairwise tree is not fused into one loop). On a CPU with native float64, float32
-pairs are therefore a test bed; the point is hardware where float64 is missing
-or slow, or precision past float64.
+pairwise tree is not fused into one loop). TODO(verify): the script, machine and
+date behind these timings. On a CPU with native float64, float32 pairs are
+therefore a test bed; the point is hardware where float64 is missing or slow, or
+precision past float64.
 
 ## Kernels are opt-in
 

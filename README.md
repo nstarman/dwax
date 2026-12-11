@@ -73,8 +73,8 @@ structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
 `concatenate`, `stack`). Any other primitive raises rather than silently
 rounding. The same code lowers inside Pallas kernels (Triton on GPU for float32
 components, Mosaic on TPU). See
-[the sharp bits](https://nstarman.github.io/dwax/sharp-bits/) before relying on
-it.
+[the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
+relying on it.
 
 `dwax.DoubleInt` is the integer counterpart: two int32 words as an int64 that
 works with `jax_enable_x64` off, with exact wrapping arithmetic, division,

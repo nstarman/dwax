@@ -1,0 +1,77 @@
+# Supported operations
+
+What runs on a `DoubleWord` and on a `DoubleInt` under `quax.quaxify`, and what
+raises. An operation not listed here raises rather than rounding to the
+component dtype; [Errors and warnings](errors.md) has the message.
+
+## `DoubleWord`
+
+| Kind        | Operations                                                                                                                                           |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                            |
+| Functions   | `exp`, `expm1`, `log`, `log1p`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                           |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                             |
+| Reductions  | `sum` (pairwise), `mean`, `var`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                  |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `squeeze`, `flip`, `astype` |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                    |
+
+`u` is the unit roundoff of the component dtype.
+
+### Accuracy of the functions
+
+| Function                | Accuracy                                                                                                 | Range                                                       |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
+| `exp`, `expm1`, `log1p` | a few `u²` (about `1e-14` relative for float32 components, `1e-31` for float64) on well-scaled arguments | results near the bottom of the range lose `lo` to underflow |
+| `log`                   | a few `u²`                                                                                               | the whole range: it reduces by the exponent first           |
+| `sin`, `cos`            | a few `u²`                                                                                               | up to `                                                     | x   | `of about`2**(p-2)`(about`4e6`for float32 components,`1e15`for float64); beyond that, the plain component-precision value with`lo = 0`. Near a zero (`x`close to a multiple of`pi/2`) the error stays about `u²` in absolute terms but grows in relative terms |
+
+`jnp.log2`, `jnp.log10` and `jnp.deg2rad` run, but only at the precision of the
+constant they use; see
+[How to keep constants at double-word precision](../how-to/keep-constants-exact.md).
+
+### Not yet supported
+
+- Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
+  exponent, and so on. Each needs its own double-word algorithm.
+- `reduce_max` and `argmax`, so `jnp.max`.
+- `cumsum`.
+- Indexing with arrays (gather and scatter).
+- `jax.checkpoint`.
+- `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.
+- `eqx.filter_jit`: use `jax.jit`.
+- Gradients through `jnp.concatenate`, `jnp.roll` and `lax.dynamic_slice`.
+- `jax.grad` of `jnp.expm1` _inside_ `quaxify` uses JAX's own rule, which
+  cancels for `x` far below zero. Take the gradient outside `quaxify` for dwax's
+  rule.
+
+### `vmap`
+
+Inside `quaxify`, ordinary `in_axes` work. Outside it, pass
+[`dwax.MAPPED`](api/dwax.md) for each `DoubleWord` argument and output, and
+`axis_size` when no plain array is mapped:
+
+```python
+jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)
+```
+
+## `DoubleInt`
+
+| Kind        | Operations                                                                                                                             |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `//`, `%`, `lax.div`, `lax.rem`, integer powers, `abs`, `sign`, `maximum`, `minimum`, `clip`                            |
+| Comparisons | the six comparisons                                                                                                                    |
+| Bits        | the bitwise operations and shifts, `population_count`, `clz`                                                                           |
+| Reductions  | `sum`, `prod`, `max`, `min`, `argmax`, `argmin`, `jnp.bitwise_xor.reduce`, the cumulative reductions, `sort`, `argsort`, `dot_general` |
+| Structure   | the `DoubleWord` structural operations, plus array indexing (gather) and `.at[].set` (scatter)                                         |
+| Conversion  | `astype`. With x64 off, `astype(jnp.float32)` gives a `DoubleWord`                                                                     |
+
+Words of int8, int16, int32 and int64 (an int128, with x64) are supported.
+
+### Not yet supported
+
+- Scatter with a combiner: `.at[].add`, `.at[].max`, `.at[].apply`, and so on.
+- The `lax` integer primitives not listed above.
+
+Each raises rather than truncating to a word. See
+[Sharp bits](../explanation/sharp-bits.md#double-word-integers) for the dtype a
+`DoubleInt` reports and its cost.

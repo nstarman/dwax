@@ -43,6 +43,7 @@ extra_css:
   - _static/custom_css.css
 
 markdown_extensions:
+  - def_list # Definition lists, for the error reference
   - pymdownx.arithmatex: # Render LaTeX via MathJax
       generic: true
   - pymdownx.superfences # Seems to enable syntax highlighting when used with the Material theme.
@@ -63,6 +64,17 @@ plugins:
       # In particular this allows for searching e.g. 'filter_grad' and to match 'equinox.filter_grad'.
       separator: '[\s\-,:!=\[\]()"/]+|(?!\b)(?=[A-Z][a-z])|\.(?!\d)|&[lg]t;'
   - hippogriffe:
+  # Pages that moved in the Diátaxis restructure; each old URL forwards to the
+  # new one, keeping the URL fragment. Anchors of design.md that moved to
+  # algorithms.md are mapped one by one.
+  - redirects:
+      redirect_maps:
+        "design.md": "explanation/design.md"
+        "design.md#the-algorithms": "explanation/algorithms.md#floating-point"
+        "design.md#references": "explanation/algorithms.md#references"
+        "sharp-bits.md": "explanation/sharp-bits.md"
+        "api/dwax.md": "reference/api/dwax.md"
+        "api/eft.md": "reference/api/eft.md"
   - mkdocstrings:
       handlers:
         python:
@@ -86,8 +98,32 @@ plugins:
 
 nav:
   - "index.md"
-  - "design.md"
-  - "sharp-bits.md"
-  - API:
-      - "api/dwax.md"
-      - "api/eft.md"
+  - Start here:
+      - "start/what-it-does.md"
+      - "start/is-it-right.md"
+      - "start/quickstart.md"
+  - Tutorials:
+      - Overview: "tutorials/index.md"
+      - "tutorials/float64-accuracy-from-float32.md"
+  - How-to guides:
+      - Overview: "how-to/index.md"
+      - "how-to/keep-constants-exact.md"
+      - "how-to/use-float64-components.md"
+      - "how-to/vmap-a-doubleword-function.md"
+      - "how-to/check-a-new-backend.md"
+  - Reference:
+      - Overview: "reference/index.md"
+      - "reference/supported.md"
+      - "reference/errors.md"
+      - "reference/api/dwax.md"
+      - "reference/api/eft.md"
+  - Explanation:
+      - Overview: "explanation/index.md"
+      - "explanation/design.md"
+      - "explanation/algorithms.md"
+      - "explanation/sharp-bits.md"
+
+validation:
+  links:
+    not_found: warn
+    anchors: warn

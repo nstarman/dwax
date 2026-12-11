@@ -1,0 +1,83 @@
+# Algorithms
+
+What `dwax` actually computes. [Design](design.md) says why the types are built
+the way they are; this page is the arithmetic underneath, for a reader who wants
+to know what runs and how accurate it is.
+
+## Floating point
+
+All arithmetic is built from three error-free transformations in
+[`dwax.eft`](../reference/api/eft.md):
+
+- **TwoSum** (Knuth): `s = fl(a + b)` and its exact error, in 6 operations.
+- **FastTwoSum** (Dekker): the same in 3 operations, when `|a| >= |b|`.
+- **TwoProduct**, by default from Dekker's exact partial products: each operand
+  is rounded, with integer arithmetic on its bits, to its top `p // 2`
+  significand bits, so both halves fit in `p // 2` bits and the four partial
+  products are exact; TwoSum adds them and a final FastTwoSum normalises the
+  pair. No rounded product ever enters an addition, so no compiler's FMA
+  contraction can change it (see [the sharp bits](sharp-bits.md)). `p + e` is
+  `a * b` to `2**(1 - 2p)`. The classic Dekker–Veltkamp TwoProduct, exact but
+  dependent on the compiler not contracting, is an opt-in.
+
+Addition and multiplication are the "accurate" double-word algorithms of Joldes,
+Muller and Popescu (2017), with relative error bounds of about `3u²` and `7u²`
+(the no-FMA multiply; about `4u²` more with the default TwoProduct) for unit
+roundoff `u` of the component dtype. Division is long division with two
+correction steps; `sqrt` is one Newton step from the component-precision root.
+`exp` and `expm1` reduce by `k ln 2` (Cody-Waite, `ln 2` as three words), scale
+by a further power of two, sum a Taylor series and square back; `log` and
+`log1p` take the component-precision logarithm `x0` and correct it with
+`log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
+by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are rounded
+to two or three words at trace time; `log` first reduces by the exponent,
+`log a = e ln 2 + log1p(m - 1)`. Sums use a balanced tree of double-word
+additions, so error grows like `log2(n) u²`. `dot_general` forms exact products
+in blocks along the contraction, sums each block pairwise, and accumulates the
+blocks in double-word, so memory stays bounded.
+
+Special values follow IEEE semantics on `hi`: where the plain
+component-precision result is inf or NaN, it is returned with `lo = 0` (the
+error-free transformations alone would give NaN), and exact zeros keep their
+IEEE sign. The Veltkamp split scales very large inputs by a power of two, so
+products and quotients near the top of the range stay exact.
+
+These are "double-word" algorithms in the sense of the literature, which is
+where the name comes from: the same type could host other algorithm families
+(for example, FMA-based TwoProduct where an FMA primitive is available, or
+sloppy-but-faster addition) behind the same interface.
+
+## Integers
+
+`DoubleInt` uses the schoolbook algorithms, all on the unsigned view of the
+words, where XLA's integer arithmetic wraps by definition:
+
+- **Add and subtract** carry (or borrow) by an unsigned comparison of the low
+  words: `lo = a.lo + b.lo` carried iff `lo < a.lo`.
+- **Multiply** forms the full `2N`-bit product of the low words from `N/2`-bit
+  halves (four partial products, each fitting in `N` bits), then adds the two
+  cross products `a.hi * b.lo + a.lo * b.hi` to the high word, modulo `2**N`.
+- **Divide** is restoring long division of the magnitudes, one quotient bit per
+  step for `2N` steps in a `fori_loop`, then the signs. It follows XLA at the
+  edges: `x / 0 == -1`, `x % 0 == x`, and `min / -1` wraps to `min`.
+- **Compare** is lexicographic: signed `hi`, then unsigned `lo`. Sorting sorts
+  by those two keys.
+- **Shifts** move bits across the word boundary, with amounts of `2N` or more
+  giving `0` (or the sign, for an arithmetic right shift), as XLA does.
+- **Reductions** use `lax.reduce` over both words at once, with the pair
+  operation as the reducer, so sums wrap exactly as an int64 sum would.
+
+Conversions to a float go through four `N/2`-bit limbs, each exact in the float,
+summed in double-word arithmetic, so an int64 becomes a float32 `DoubleWord`
+accurate to about `2**-48`, exactly when it fits in 48 bits.
+`DoubleInt.from_doubleword` goes back exactly (truncating or flooring).
+
+## References
+
+- T. J. Dekker, "A floating-point technique for extending the available
+  precision", Numerische Mathematik 18, 1971.
+- D. E. Knuth, _The Art of Computer Programming_, Vol. 2, §4.2.2.
+- M. Joldes, J.-M. Muller, V. Popescu, "Tight and rigorous error bounds for
+  basic building blocks of double-word arithmetic", ACM TOMS 44(2), 2017.
+- Y. Hida, X. S. Li, D. H. Bailey, "Library for double-double and quad-double
+  arithmetic" (the QD library), 2007.
