@@ -105,6 +105,24 @@ stand-in. With x64 on it gives a float64. A `DoubleWord` converted with
 `astype(int)` still rounds to a plain integer; use `DoubleInt.from_doubleword`
 for the full width.
 
+**Loop carries start as a `DoubleInt`.** A `scan`, `fori_loop` or
+`while_loop` carry must have one type throughout, so start it as one:
+`DoubleInt.from_int(jnp.zeros(n, jnp.int32))`, or `x * 0` for an existing
+`DoubleInt` `x` (`jnp.zeros_like(x)` is a plain array). Starting from a plain
+integer is a carry mismatch error.
+
+**Conversions run outside `quaxify`.** `DoubleInt.from_doubleword` and
+`DoubleInt.to_doubleword` take and return the values themselves, so call them
+outside `quax.quaxify` (under `jax.jit` is fine). Inside, use `astype`.
+
+**One word width per reported dtype, inside library loops.** quax (0.5.0rc1)
+caches the quaxified body of a `scan` or `while_loop` by the body's jaxpr and the
+operands' pytree structure, not their leaf dtypes. A library function such as
+`jnp.searchsorted` has one jaxpr per *reported* dtype, so calling it on int16
+words and then on int32 words (both report int32 with x64 off) reuses the first
+body and fails to compile. Stick to one word width per reported dtype in a
+process. (`DoubleWord`s of float32 and float64 words under x64 share this.)
+
 **Cost.** Addition and comparisons are a handful of word operations;
 multiplication about a dozen. Division and remainder are `2N` (64) sequential
 steps of long division, so they are far slower than a native division, and

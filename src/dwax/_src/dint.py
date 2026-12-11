@@ -84,10 +84,13 @@ class DoubleInt(ArrayValue):
 
     """
 
-    hi: Array
-    """The signed high word."""
-    lo: Array
-    """The unsigned low word."""
+    words: Array
+    """Both words in one array, ``[..., 0]`` high and ``[..., 1]`` low.
+
+    The low word is stored bit-cast to the signed type. One leaf, not two, so
+    that a loop carry that starts as a plain integer and becomes a `DoubleInt`
+    fails JAX's carry check (a shape mismatch) instead of being misread.
+    """
 
     def __init__(self, hi: Any, lo: Any) -> None:
         for w in (hi, lo):  # before jnp.asarray cuts 64-bit words to 32 bits
@@ -107,8 +110,18 @@ class DoubleInt(ArrayValue):
                 else lo.astype(u)
             )
         hi, lo = jnp.broadcast_arrays(hi, lo)
-        self.hi = hi
-        self.lo = lo
+        self.words = jnp.stack([hi, jax.lax.bitcast_convert_type(lo, hi.dtype)], -1)
+
+    @property
+    def hi(self) -> Array:
+        """The signed high word."""
+        return self.words[..., 0]
+
+    @property
+    def lo(self) -> Array:
+        """The unsigned low word."""
+        w = self.words[..., 1]
+        return jax.lax.bitcast_convert_type(w, intops.unsigned_of(w.dtype))
 
     # ------------------------------------------------------------------
     # Construction
@@ -120,6 +133,8 @@ class DoubleInt(ArrayValue):
         Values wider than the pair wrap, as an integer conversion would.
         """
         _check_x64(dtype)
+        if isinstance(x, np.ndarray | np.generic | int | list | tuple):
+            return cls.from_numpy(x, dtype)  # host values: split at full width
         return cls(*intops.from_plain(x, dtype))
 
     @classmethod
@@ -202,7 +217,7 @@ class DoubleInt(ArrayValue):
     @property
     def component_dtype(self) -> Any:
         """The dtype of ``hi`` (``lo`` is its unsigned counterpart)."""
-        return jnp.dtype(self.hi.dtype)
+        return jnp.dtype(self.words.dtype)
 
     def aval(self) -> Any:
         """Return the array type JAX sees.
@@ -212,7 +227,9 @@ class DoubleInt(ArrayValue):
         64-bit types, so an int32 pair reports int32, as a float32 `DoubleWord`
         reports float32.
         """
-        return jax_core.ShapedArray(self.hi.shape, presented_int(self.hi.dtype))
+        return jax_core.ShapedArray(
+            self.words.shape[:-1], presented_int(self.words.dtype)
+        )
 
     def pair(self) -> IPair:
         """Return the components as an `IPair`."""

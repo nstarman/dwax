@@ -1,6 +1,7 @@
 # Copyright (c) 2026, Nathaniel Starkman.
 """`DoubleInt`: double-word integers, checked against Python's exact integers."""
 
+import bisect
 from collections.abc import Callable, Iterator
 
 import jax
@@ -655,6 +656,38 @@ def test_wider_updates_widen_the_operand():
     assert ints(s) == [1, 2**40, 3]
     assert ints(d) == [1, 2, 2**40]
     assert ints(p) == [2**40, 1, 2, 3]
+
+
+def test_loop_carry_must_start_as_doubleint():
+    x = make([5, 2**40, -3], "int32")
+    f = jax.jit(
+        quax.quaxify(
+            lambda a: jax.lax.fori_loop(0, 3, lambda _, c: c + a, jnp.zeros_like(a))
+        )
+    )
+    with pytest.raises(TypeError):
+        f(x)
+    g = jax.jit(
+        quax.quaxify(lambda a: jax.lax.fori_loop(0, 3, lambda _, c: c + a, a * 0))
+    )
+    assert ints(g(x)) == [15, 3 * 2**40, -9]
+
+
+def test_from_int_host_values_keep_their_width():
+    with jax.enable_x64(False):
+        x = DoubleInt.from_int(np.array([2**40, -(2**40) + 3]))
+        assert ints(x) == [2**40, -(2**40) + 3]
+
+
+def test_searchsorted():
+    # One word width only: quax caches a scan body by its jaxpr and pytree
+    # structure, not its leaf dtypes, and jnp.searchsorted's jaxpr is the same
+    # for every word width that reports the same dtype (see the sharp bits).
+    comp = "int32"
+    a = sorted(set(values(comp, n=30)))
+    q = values(comp, n=30, seed=4)[:20]
+    out = jax.jit(quax.quaxify(jnp.searchsorted))(make(a, comp), make(q, comp))
+    assert ints(out) == [bisect.bisect_left(a, v) for v in q]
 
 
 def test_unsupported_primitive_raises(comp):

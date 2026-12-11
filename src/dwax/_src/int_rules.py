@@ -75,6 +75,14 @@ _BINARY: list[tuple[Primitive, Callable[..., Any]]] = [
         lambda x, y, **_: intops.shift("right_l", x, intops.shift_amount(y)),
     ),
 ]
+# Total-order comparisons (`jnp.searchsorted`, `jnp.digitize`): for integers,
+# the ordinary order. Private, so looked up softly.
+_lax_internal = importlib.import_module("jax._src.lax.lax")
+_TOTAL_ORDER = [
+    (getattr(_lax_internal, name, None), op)
+    for name, op in [("lt_to_p", "lt"), ("le_to_p", "le"), ("eq_to_p", "eq")]
+]
+
 if _add_any_p is not None:
     _BINARY.append((_add_any_p, lambda x, y, **_: intops.add(x, y)))
 
@@ -82,6 +90,7 @@ for _prim, _fn in _BINARY:
     quax.register(_prim, unwrap=DoubleInt)(_fn)
 
 for _prim, _op in [
+    *((p, o) for p, o in _TOTAL_ORDER if p is not None),
     (lax.lt_p, "lt"),
     (lax.le_p, "le"),
     (lax.gt_p, "gt"),

@@ -132,9 +132,12 @@ Integer arithmetic is exact, so most of what shapes `DoubleWord` does not apply.
 There is no error term for a compiler to fold away, and nothing to fence:
 XLA's simplifier only applies identities that hold for wrapping integers. And
 integers have no derivatives, which was the main reason for the hijax type. So
-`DoubleInt` is a plain quax value, a pytree of its two words: it needs no
-mapping spec for `vmap` and works through `scan`, `cond` and `while_loop` like
-any pytree. It does not appear in jaxprs as a type of its own.
+`DoubleInt` is a plain quax value whose one leaf holds both words, an array of
+shape `(*shape, 2)`: it needs no mapping spec for `vmap` and works through
+`scan`, `cond` and `while_loop` like any pytree. It does not appear in jaxprs
+as a type of its own. One leaf rather than two keeps a loop honest: a carry that
+starts as a plain integer and comes back a `DoubleInt` is a shape mismatch that
+JAX reports, not two leaves that `scan` would silently misassign.
 
 The algorithms are the schoolbook ones, all on the unsigned view of the words,
 where XLA's integer arithmetic wraps by definition:
