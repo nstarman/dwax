@@ -242,6 +242,26 @@ def select(which: Any, x: IPair, y: IPair) -> IPair:
     return IPair(jnp.where(which, x.hi, y.hi), jnp.where(which, x.lo, y.lo))
 
 
+def bitand(x: IPair, y: IPair) -> IPair:
+    """``x & y``."""
+    return IPair(x.hi & y.hi, x.lo & y.lo)
+
+
+def bitor(x: IPair, y: IPair) -> IPair:
+    """``x | y``."""
+    return IPair(x.hi | y.hi, x.lo | y.lo)
+
+
+def bitxor(x: IPair, y: IPair) -> IPair:
+    """``x ^ y``."""
+    return IPair(x.hi ^ y.hi, x.lo ^ y.lo)
+
+
+def bitnot(x: IPair) -> IPair:
+    """``~x``."""
+    return IPair(~x.hi, ~x.lo)
+
+
 def is_negative(x: IPair) -> Any:
     """``x < 0``."""
     return x.hi < 0

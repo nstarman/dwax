@@ -315,7 +315,7 @@ def _index(i: "ArrayLike | DoubleInt") -> Any:
 
 
 @quax.register(lax.dynamic_slice_p)
-def _(
+def dynamic_slice_dw(
     x: DoubleWord, /, *indices: ArrayLike | DoubleInt, slice_sizes: Any
 ) -> DoubleWord:
     idx = [_index(i) for i in indices]
@@ -325,7 +325,9 @@ def _(
 
 
 @quax.register(lax.dynamic_update_slice_p)
-def _(x: DoubleWord, update: Operand, /, *indices: ArrayLike | DoubleInt) -> DoubleWord:
+def dynamic_update_slice_dw(
+    x: DoubleWord, update: Operand, /, *indices: ArrayLike | DoubleInt
+) -> DoubleWord:
     u = _lift(update, x.component_dtype)
     idx = [_index(i) for i in indices]
     return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *idx))

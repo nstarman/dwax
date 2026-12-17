@@ -35,92 +35,173 @@ def _width(d: Any) -> int:
     return jnp.dtype(d).itemsize
 
 
-def _both(fn: Callable[[Any], Any], p: IPair) -> IPair:
-    return IPair(fn(p.hi), fn(p.lo))
-
-
 # ---------------------------------------------------------------------------
 # Arithmetic
+#
+# `**_` ignores the primitive params these do not use (`accuracy`, ...).
 
 
-def _div(x: IPair, y: IPair, **_: Any) -> IPair:
+@quax.register(lax.add_p, unwrap=DoubleInt)
+def add_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.add(x, y)
+
+
+if _add_any_p is not None:  # cotangent accumulation
+    quax.register(_add_any_p, unwrap=DoubleInt)(add_di)
+
+
+@quax.register(lax.sub_p, unwrap=DoubleInt)
+def sub_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.sub(x, y)
+
+
+@quax.register(lax.mul_p, unwrap=DoubleInt)
+def mul_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.mul(x, y)
+
+
+@quax.register(lax.div_p, unwrap=DoubleInt)
+def div_di(x: IPair, y: IPair, **_: Any) -> IPair:
     return intops.divrem(x, y)[0]
 
 
-def _rem(x: IPair, y: IPair, **_: Any) -> IPair:
+@quax.register(lax.rem_p, unwrap=DoubleInt)
+def rem_di(x: IPair, y: IPair, **_: Any) -> IPair:
     return intops.divrem(x, y)[1]
 
 
-_BINARY: list[tuple[Primitive, Callable[..., Any]]] = [
-    (lax.add_p, lambda x, y, **_: intops.add(x, y)),
-    (lax.sub_p, lambda x, y, **_: intops.sub(x, y)),
-    (lax.mul_p, lambda x, y, **_: intops.mul(x, y)),
-    (lax.div_p, _div),
-    (lax.rem_p, _rem),
-    (lax.max_p, lambda x, y, **_: intops.maximum(x, y)),
-    (lax.min_p, lambda x, y, **_: intops.minimum(x, y)),
-    (lax.and_p, lambda x, y, **_: IPair(x.hi & y.hi, x.lo & y.lo)),
-    (lax.or_p, lambda x, y, **_: IPair(x.hi | y.hi, x.lo | y.lo)),
-    (lax.xor_p, lambda x, y, **_: IPair(x.hi ^ y.hi, x.lo ^ y.lo)),
-    (
-        lax.shift_left_p,
-        lambda x, y, **_: intops.shift("left", x, intops.shift_amount(y)),
-    ),
-    (
-        lax.shift_right_arithmetic_p,
-        lambda x, y, **_: intops.shift("right_a", x, intops.shift_amount(y)),
-    ),
-    (
-        lax.shift_right_logical_p,
-        lambda x, y, **_: intops.shift("right_l", x, intops.shift_amount(y)),
-    ),
-]
+@quax.register(lax.max_p, unwrap=DoubleInt)
+def max_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.maximum(x, y)
+
+
+@quax.register(lax.min_p, unwrap=DoubleInt)
+def min_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.minimum(x, y)
+
+
+@quax.register(lax.clamp_p, unwrap=DoubleInt)
+def clamp_di(lo: IPair, x: IPair, hi: IPair, **_: Any) -> IPair:
+    return intops.minimum(intops.maximum(x, lo), hi)
+
+
+@quax.register(lax.neg_p, unwrap=DoubleInt)
+def neg_di(x: IPair, **_: Any) -> IPair:
+    return intops.neg(x)
+
+
+@quax.register(lax.abs_p, unwrap=DoubleInt)
+def abs_di(x: IPair, **_: Any) -> IPair:
+    return intops.abs(x)
+
+
+@quax.register(lax.sign_p, unwrap=DoubleInt)
+def sign_di(x: IPair, **_: Any) -> IPair:
+    return intops.sign(x)
+
+
+if hasattr(lax, "square_p"):
+
+    @quax.register(lax.square_p, unwrap=DoubleInt)
+    def square_di(x: IPair, **_: Any) -> IPair:
+        return intops.mul(x, x)
+
+
+@quax.register(lax.integer_pow_p, unwrap=DoubleInt)
+def integer_pow_di(x: IPair, *, y: int, **_: Any) -> IPair:
+    return intops.integer_pow(x, y)
+
+
+# ---------------------------------------------------------------------------
+# Bits
+
+
+@quax.register(lax.and_p, unwrap=DoubleInt)
+def and_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.bitand(x, y)
+
+
+@quax.register(lax.or_p, unwrap=DoubleInt)
+def or_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.bitor(x, y)
+
+
+@quax.register(lax.xor_p, unwrap=DoubleInt)
+def xor_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.bitxor(x, y)
+
+
+@quax.register(lax.not_p, unwrap=DoubleInt)
+def not_di(x: IPair, **_: Any) -> IPair:
+    return intops.bitnot(x)
+
+
+@quax.register(lax.shift_left_p, unwrap=DoubleInt)
+def shift_left_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.shift("left", x, intops.shift_amount(y))
+
+
+@quax.register(lax.shift_right_arithmetic_p, unwrap=DoubleInt)
+def shift_right_arithmetic_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.shift("right_a", x, intops.shift_amount(y))
+
+
+@quax.register(lax.shift_right_logical_p, unwrap=DoubleInt)
+def shift_right_logical_di(x: IPair, y: IPair, **_: Any) -> IPair:
+    return intops.shift("right_l", x, intops.shift_amount(y))
+
+
+@quax.register(lax.population_count_p, unwrap=DoubleInt)
+def population_count_di(x: IPair, **_: Any) -> IPair:
+    return intops.popcount(x)
+
+
+@quax.register(lax.clz_p, unwrap=DoubleInt)
+def clz_di(x: IPair, **_: Any) -> IPair:
+    return intops.clz(x)
+
+
+# ---------------------------------------------------------------------------
+# Comparisons
+
+
+@quax.register(lax.lt_p, unwrap=DoubleInt)
+def lt_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("lt", x, y)
+
+
+@quax.register(lax.le_p, unwrap=DoubleInt)
+def le_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("le", x, y)
+
+
+@quax.register(lax.gt_p, unwrap=DoubleInt)
+def gt_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("gt", x, y)
+
+
+@quax.register(lax.ge_p, unwrap=DoubleInt)
+def ge_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("ge", x, y)
+
+
+@quax.register(lax.eq_p, unwrap=DoubleInt)
+def eq_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("eq", x, y)
+
+
+@quax.register(lax.ne_p, unwrap=DoubleInt)
+def ne_di(x: IPair, y: IPair, **_: Any) -> Array:
+    return intops.compare("ne", x, y)
+
+
 # Total-order comparisons (`jnp.searchsorted`, `jnp.digitize`): for integers,
 # the ordinary order. Private, so looked up softly.
 _lax_internal = importlib.import_module("jax._src.lax.lax")
-_TOTAL_ORDER = [
-    (getattr(_lax_internal, name, None), op)
-    for name, op in [("lt_to_p", "lt"), ("le_to_p", "le"), ("eq_to_p", "eq")]
-]
-
-if _add_any_p is not None:
-    _BINARY.append((_add_any_p, lambda x, y, **_: intops.add(x, y)))
-
-for _prim, _fn in _BINARY:
-    quax.register(_prim, unwrap=DoubleInt)(_fn)
-
-for _prim, _op in [
-    *((p, o) for p, o in _TOTAL_ORDER if p is not None),
-    (lax.lt_p, "lt"),
-    (lax.le_p, "le"),
-    (lax.gt_p, "gt"),
-    (lax.ge_p, "ge"),
-    (lax.eq_p, "eq"),
-    (lax.ne_p, "ne"),
-]:
-    quax.register(_prim, unwrap=DoubleInt)(
-        lambda x, y, _op=_op, **_: intops.compare(_op, x, y)
-    )
-
-for _prim, _fn1 in [
-    (lax.neg_p, intops.neg),
-    (lax.abs_p, intops.abs),
-    (lax.sign_p, intops.sign),
-    (lax.not_p, lambda x: IPair(~x.hi, ~x.lo)),
-    (lax.population_count_p, intops.popcount),
-    (lax.clz_p, intops.clz),
-]:
-    quax.register(_prim, unwrap=DoubleInt)(lambda x, _fn1=_fn1, **_: _fn1(x))
-
-if hasattr(lax, "square_p"):
-    quax.register(lax.square_p, unwrap=DoubleInt)(lambda x, **_: intops.mul(x, x))
-
-quax.register(lax.integer_pow_p, unwrap=DoubleInt)(
-    lambda x, *, y, **_: intops.integer_pow(x, y)
-)
-quax.register(lax.clamp_p, unwrap=DoubleInt)(
-    lambda lo, x, hi, **_: intops.minimum(intops.maximum(x, lo), hi)
-)
+for _name, _rule in [("lt_to_p", lt_di), ("le_to_p", le_di), ("eq_to_p", eq_di)]:
+    _total_order_p = getattr(_lax_internal, _name, None)
+    if _total_order_p is not None:
+        quax.register(_total_order_p, unwrap=DoubleInt)(_rule)
 
 
 # ---------------------------------------------------------------------------
@@ -153,33 +234,39 @@ def _max_value(x: IPair) -> IPair:
     return _scalar((1 << (2 * x.bits - 1)) - 1, x)
 
 
-quax.register(lax.reduce_sum_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(x, axes, intops.add, _scalar(0, x))
-)
-quax.register(lax.reduce_prod_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(x, axes, intops.mul, _scalar(1, x))
-)
-quax.register(lax.reduce_max_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(x, axes, intops.maximum, _min_value(x))
-)
-quax.register(lax.reduce_min_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(x, axes, intops.minimum, _max_value(x))
-)
-quax.register(lax.reduce_and_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(
-        x, axes, lambda a, b: IPair(a.hi & b.hi, a.lo & b.lo), _scalar(-1, x)
-    )
-)
-quax.register(lax.reduce_xor_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(
-        x, axes, lambda a, b: IPair(a.hi ^ b.hi, a.lo ^ b.lo), _scalar(0, x)
-    )
-)
-quax.register(lax.reduce_or_p, unwrap=DoubleInt)(
-    lambda x, *, axes, **_: _reduce(
-        x, axes, lambda a, b: IPair(a.hi | b.hi, a.lo | b.lo), _scalar(0, x)
-    )
-)
+@quax.register(lax.reduce_sum_p, unwrap=DoubleInt)
+def reduce_sum_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.add, _scalar(0, x))
+
+
+@quax.register(lax.reduce_prod_p, unwrap=DoubleInt)
+def reduce_prod_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.mul, _scalar(1, x))
+
+
+@quax.register(lax.reduce_max_p, unwrap=DoubleInt)
+def reduce_max_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.maximum, _min_value(x))
+
+
+@quax.register(lax.reduce_min_p, unwrap=DoubleInt)
+def reduce_min_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.minimum, _max_value(x))
+
+
+@quax.register(lax.reduce_and_p, unwrap=DoubleInt)
+def reduce_and_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.bitand, _scalar(-1, x))
+
+
+@quax.register(lax.reduce_or_p, unwrap=DoubleInt)
+def reduce_or_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.bitor, _scalar(0, x))
+
+
+@quax.register(lax.reduce_xor_p, unwrap=DoubleInt)
+def reduce_xor_di(x: IPair, *, axes: tuple[int, ...], **_: Any) -> IPair:
+    return _reduce(x, axes, intops.bitxor, _scalar(0, x))
 
 
 def _arg(x: IPair, axes: tuple[int, ...], index_dtype: Any, op: str) -> Array:
@@ -204,34 +291,43 @@ def _arg(x: IPair, axes: tuple[int, ...], index_dtype: Any, op: str) -> Array:
     return out
 
 
-quax.register(lax.argmax_p, unwrap=DoubleInt)(
-    lambda x, *, axes, index_dtype, **_: _arg(x, axes, index_dtype, "max")
-)
-quax.register(lax.argmin_p, unwrap=DoubleInt)(
-    lambda x, *, axes, index_dtype, **_: _arg(x, axes, index_dtype, "min")
-)
+@quax.register(lax.argmax_p, unwrap=DoubleInt)
+def argmax_di(x: IPair, *, axes: tuple[int, ...], index_dtype: Any, **_: Any) -> Array:
+    return _arg(x, axes, index_dtype, "max")
 
 
-def _cumulative(fn: Callable[[IPair, IPair], IPair]) -> Callable[..., IPair]:
-    def rule(x: IPair, *, axis: int, reverse: bool, **_: Any) -> IPair:
-        out = lax.associative_scan(
-            lambda a, b: tuple(fn(IPair(*a), IPair(*b))),
-            (x.hi, x.lo),
-            reverse=reverse,
-            axis=axis,
-        )
-        return IPair(*out)
-
-    return rule
+@quax.register(lax.argmin_p, unwrap=DoubleInt)
+def argmin_di(x: IPair, *, axes: tuple[int, ...], index_dtype: Any, **_: Any) -> Array:
+    return _arg(x, axes, index_dtype, "min")
 
 
-for _prim, _fn2 in [
-    (lax.cumsum_p, intops.add),
-    (lax.cumprod_p, intops.mul),
-    (lax.cummax_p, intops.maximum),
-    (lax.cummin_p, intops.minimum),
-]:
-    quax.register(_prim, unwrap=DoubleInt)(_cumulative(_fn2))
+def _cumulative(
+    fn: Callable[[IPair, IPair], IPair], x: IPair, axis: int, *, reverse: bool
+) -> IPair:
+    def comb(a: tuple[Any, Any], b: tuple[Any, Any]) -> tuple[Any, Any]:
+        return tuple(fn(IPair(*a), IPair(*b)))
+
+    return IPair(*lax.associative_scan(comb, (x.hi, x.lo), reverse=reverse, axis=axis))
+
+
+@quax.register(lax.cumsum_p, unwrap=DoubleInt)
+def cumsum_di(x: IPair, *, axis: int, reverse: bool, **_: Any) -> IPair:
+    return _cumulative(intops.add, x, axis, reverse=reverse)
+
+
+@quax.register(lax.cumprod_p, unwrap=DoubleInt)
+def cumprod_di(x: IPair, *, axis: int, reverse: bool, **_: Any) -> IPair:
+    return _cumulative(intops.mul, x, axis, reverse=reverse)
+
+
+@quax.register(lax.cummax_p, unwrap=DoubleInt)
+def cummax_di(x: IPair, *, axis: int, reverse: bool, **_: Any) -> IPair:
+    return _cumulative(intops.maximum, x, axis, reverse=reverse)
+
+
+@quax.register(lax.cummin_p, unwrap=DoubleInt)
+def cummin_di(x: IPair, *, axis: int, reverse: bool, **_: Any) -> IPair:
+    return _cumulative(intops.minimum, x, axis, reverse=reverse)
 
 
 # ---------------------------------------------------------------------------
@@ -261,16 +357,21 @@ def _dot(lhs: IOperand, rhs: IOperand, dimension_numbers: Any) -> DoubleInt:
     k = math.prod(a.hi.shape[d] for d in lc)
 
     def canon(p: IPair, perm: list[int], shape: tuple[int, ...]) -> IPair:
-        return _both(lambda v: jnp.transpose(v, perm).reshape(shape), p)
+        return IPair(
+            jnp.transpose(p.hi, perm).reshape(shape),
+            jnp.transpose(p.lo, perm).reshape(shape),
+        )
 
     a = canon(a, [*lb, *lfree, *lc], (bsz, m, k))
     b = canon(b, [*rb, *rc, *rfree], (bsz, k, n))
+    # Every product at once: (B, M, K, 1) * (B, 1, K, N), summed over K.
     prods = intops.mul(
-        _both(lambda v: v[:, :, :, None], a), _both(lambda v: v[:, None, :, :], b)
+        IPair(a.hi[..., None], a.lo[..., None]),
+        IPair(b.hi[:, None], b.lo[:, None]),
     )
     out = _reduce(prods, (2,), intops.add, _scalar(0, prods))
-    out = _both(lambda v: v.reshape((*batch, *m_shape, *n_shape)), out)
-    return DoubleInt(*out)
+    shape = (*batch, *m_shape, *n_shape)
+    return DoubleInt(out.hi.reshape(shape), out.lo.reshape(shape))
 
 
 def _dot_rule(lhs: Any, rhs: Any, dimension_numbers: Any, params: Any) -> Any:
@@ -282,17 +383,23 @@ def _dot_rule(lhs: Any, rhs: Any, dimension_numbers: Any, params: Any) -> Any:
 
 
 @quax.register(lax.dot_general_p)
-def _(lhs: DoubleInt, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+def dot_general_di_di(
+    lhs: DoubleInt, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any
+) -> Any:
     return _dot_rule(lhs, rhs, dimension_numbers, kw)
 
 
 @quax.register(lax.dot_general_p)
-def _(lhs: DoubleInt, rhs: ArrayLike, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+def dot_general_di_array(
+    lhs: DoubleInt, rhs: ArrayLike, /, *, dimension_numbers: Any, **kw: Any
+) -> Any:
     return _dot_rule(lhs, rhs, dimension_numbers, kw)
 
 
 @quax.register(lax.dot_general_p)
-def _(lhs: ArrayLike, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any) -> Any:
+def dot_general_array_di(
+    lhs: ArrayLike, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any
+) -> Any:
     return _dot_rule(lhs, rhs, dimension_numbers, kw)
 
 
@@ -300,25 +407,50 @@ def _(lhs: ArrayLike, rhs: DoubleInt, /, *, dimension_numbers: Any, **kw: Any) -
 # Rearrangements: each word separately
 
 
-def _componentwise_unary(prim: Primitive) -> None:
-    quax.register(prim, unwrap=DoubleInt)(
-        lambda x, **params: _both(lambda v: prim.bind(v, **params), x)
-    )
+def _wordwise(prim: Primitive, x: IPair, params: dict[str, Any]) -> IPair:
+    return IPair(prim.bind(x.hi, **params), prim.bind(x.lo, **params))
 
 
-for _prim in (
-    lax.broadcast_in_dim_p,
-    lax.reshape_p,
-    lax.transpose_p,
-    lax.squeeze_p,
-    lax.slice_p,
-    lax.rev_p,
-    lax.copy_p,
-):
-    _componentwise_unary(_prim)
+@quax.register(lax.broadcast_in_dim_p, unwrap=DoubleInt)
+def broadcast_in_dim_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.broadcast_in_dim_p, x, params)
+
+
+@quax.register(lax.reshape_p, unwrap=DoubleInt)
+def reshape_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.reshape_p, x, params)
+
+
+@quax.register(lax.transpose_p, unwrap=DoubleInt)
+def transpose_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.transpose_p, x, params)
+
+
+@quax.register(lax.squeeze_p, unwrap=DoubleInt)
+def squeeze_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.squeeze_p, x, params)
+
+
+@quax.register(lax.slice_p, unwrap=DoubleInt)
+def slice_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.slice_p, x, params)
+
+
+@quax.register(lax.rev_p, unwrap=DoubleInt)
+def rev_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.rev_p, x, params)
+
+
+@quax.register(lax.copy_p, unwrap=DoubleInt)
+def copy_di(x: IPair, **params: Any) -> IPair:
+    return _wordwise(lax.copy_p, x, params)
+
 
 if hasattr(lax, "stop_gradient_p"):
-    _componentwise_unary(lax.stop_gradient_p)
+
+    @quax.register(lax.stop_gradient_p, unwrap=DoubleInt)
+    def stop_gradient_di(x: IPair, **params: Any) -> IPair:
+        return _wordwise(lax.stop_gradient_p, x, params)
 
 
 # The variadic rules below also match all-plain operands, as `DoubleWord`'s do,
@@ -331,7 +463,7 @@ def _any_dint(xs: Any) -> bool:
 
 
 @quax.register(lax.select_n_p, precedence=1)
-def _(which: ArrayLike, /, *cases: IOperand) -> DoubleInt | Array:
+def select_n_di(which: ArrayLike, /, *cases: IOperand) -> DoubleInt | Array:
     if not _any_dint(cases):
         return lax.select_n_p.bind(which, *cases)
     dtype = component_of(*cases)
@@ -345,7 +477,7 @@ def _(which: ArrayLike, /, *cases: IOperand) -> DoubleInt | Array:
 
 
 @quax.register(lax.concatenate_p, precedence=1)
-def _(*xs: IOperand, dimension: int) -> DoubleInt | Array:
+def concatenate_di(*xs: IOperand, dimension: int) -> DoubleInt | Array:
     if not _any_dint(xs):
         return lax.concatenate_p.bind(*xs, dimension=dimension)
     dtype = component_of(*xs)
@@ -359,7 +491,7 @@ def _(*xs: IOperand, dimension: int) -> DoubleInt | Array:
 if hasattr(lax, "stack_p"):
 
     @quax.register(lax.stack_p, precedence=1)
-    def _stack_rule(*xs: IOperand, axis: int) -> DoubleInt | Array:
+    def stack_di(*xs: IOperand, axis: int) -> DoubleInt | Array:
         if not _any_dint(xs):
             return lax.stack_p.bind(*xs, axis=axis)
         dtype = component_of(*xs)
@@ -371,7 +503,9 @@ if hasattr(lax, "stack_p"):
 
 
 @quax.register(lax.pad_p)
-def _(x: DoubleInt, padding_value: IOperand, /, *, padding_config: Any) -> DoubleInt:
+def pad_di(
+    x: DoubleInt, padding_value: IOperand, /, *, padding_config: Any
+) -> DoubleInt:
     dtype = component_of(x, padding_value)
     p, pv = lift(x, dtype), lift(padding_value, dtype)
     return DoubleInt(
@@ -398,7 +532,7 @@ def _values(*vs: IOperand) -> list[Any]:
 
 
 @quax.register(lax.dynamic_slice_p)
-def _(x: IOperand, /, *indices: IOperand, slice_sizes: Any) -> Any:
+def dynamic_slice_di(x: IOperand, /, *indices: IOperand, slice_sizes: Any) -> Any:
     idx = [_index(i) for i in indices]
     if not isinstance(x, DoubleInt):
         return lax.dynamic_slice_p.bind(x, *idx, slice_sizes=slice_sizes)
@@ -409,7 +543,9 @@ def _(x: IOperand, /, *indices: IOperand, slice_sizes: Any) -> Any:
 
 
 @quax.register(lax.dynamic_update_slice_p)
-def _(x: IOperand, update: IOperand, /, *indices: IOperand) -> Any:
+def dynamic_update_slice_di(
+    x: IOperand, update: IOperand, /, *indices: IOperand
+) -> Any:
     idx = [_index(i) for i in indices]
     x, update = _values(x, update)
     if not isinstance(x, DoubleInt):
@@ -423,7 +559,9 @@ def _(x: IOperand, update: IOperand, /, *indices: IOperand) -> Any:
 
 
 @quax.register(lax.gather_p)
-def _(x: IOperand, indices: IOperand, /, *, fill_value: Any, **params: Any) -> Any:
+def gather_di(
+    x: IOperand, indices: IOperand, /, *, fill_value: Any, **params: Any
+) -> Any:
     indices = _index(indices)
     if not isinstance(x, DoubleInt):
         return lax.gather_p.bind(x, indices, fill_value=fill_value, **params)
@@ -448,7 +586,9 @@ def _(x: IOperand, indices: IOperand, /, *, fill_value: Any, **params: Any) -> A
 
 
 @quax.register(lax.scatter_p)
-def _(x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any) -> Any:
+def scatter_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
     indices = _index(indices)
     x, updates = _values(x, updates)
     if not isinstance(x, DoubleInt):
@@ -479,7 +619,7 @@ def _(x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any) -> An
 
 
 @quax.register(lax.sort_p, precedence=1)
-def _(*operands: IOperand, dimension: int, is_stable: bool, num_keys: int) -> Any:
+def sort_di(*operands: IOperand, dimension: int, is_stable: bool, num_keys: int) -> Any:
     # A pair sorts as the keys (hi, lo): signed hi first, then unsigned lo.
     if not _any_dint(operands):
         return lax.sort_p.bind(
@@ -509,7 +649,7 @@ def _(*operands: IOperand, dimension: int, is_stable: bool, num_keys: int) -> An
 
 
 @quax.register(lax.convert_element_type_p)
-def _(x: DoubleInt, /, *, new_dtype: Any, **params: Any) -> Any:
+def convert_element_type_di(x: DoubleInt, /, *, new_dtype: Any, **params: Any) -> Any:
     del params
     return _convert(x, new_dtype)
 
