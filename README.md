@@ -67,7 +67,7 @@ is inside or outside `jax.grad`.
 ## What is supported
 
 Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
-`exp`, `expm1`, `log`, `log1p`, `sin`, `cos`, `floor`, `ceil`, `clip`,
+`exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `floor`, `ceil`, `clip`,
 comparisons, `sum` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`), and the
 structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
 `concatenate`, `stack`). Any other primitive raises rather than silently

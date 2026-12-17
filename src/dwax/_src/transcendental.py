@@ -23,7 +23,7 @@ Accuracy is a few ``u**2``. ``sin`` and ``cos`` fall back to the plain
 component value for ``|x|`` beyond ``2**(p-2)``.
 """
 
-__all__ = ("cos", "exp", "expm1", "floor", "log", "log1p", "sin")
+__all__ = ("cos", "exp", "expm1", "floor", "log", "log1p", "log2", "sin")
 
 import functools
 from decimal import Decimal, localcontext
@@ -193,22 +193,42 @@ def _exponent(x: Any) -> Any:
     return jnp.where(m >= np.sqrt(2.0).astype(dtype), e + 1, e)
 
 
-def log(a: Pair) -> Pair:
-    """``log(a)``, as ``e ln 2 + log(m)`` with ``a = m 2**e``, ``m ~ 1``."""
-    dtype = a.hi.dtype
-    x0 = jnp.log(a.hi)
+def _log_parts(a: Pair, x0: Any) -> tuple[Any, Pair]:
+    """``(e, log(m))`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
     ok = jnp.isfinite(x0) & (a.hi > 0)
     hi = jnp.where(ok, a.hi, jnp.ones_like(a.hi))
     e = _exponent(hi)
     m = _ldexp(P(hi, jnp.where(ok, a.lo, jnp.zeros_like(a.lo))), -e)
     # m - 1 is exact (Sterbenz), and log1p's small-argument path keeps the
     # relative accuracy of results near zero (a near 1).
-    lm = _log1p_small(fence(sub(m, _scalar(1.0, m.hi))))
+    return e, _log1p_small(fence(sub(m, _scalar(1.0, m.hi))))
+
+
+def log(a: Pair) -> Pair:
+    """``log(a)``, as ``e ln 2 + log(m)`` with ``a = m 2**e``, ``m ~ 1``."""
+    dtype = a.hi.dtype
+    x0 = jnp.log(a.hi)
+    e, lm = _log_parts(a, x0)
     ln2 = _words(_LN2, dtype, 3)
     c0, c1, c2 = (np.asarray(w, dtype) for w in ln2)
     eln2 = add(P(*two_prod(e, c0)), P(*two_prod(e, c1)))  # type: ignore[arg-type]
     eln2 = add(eln2, P(e * c2))
     return _fixup(add(eln2, lm), x0)
+
+
+@functools.cache
+def _inv_ln2() -> str:
+    with localcontext() as ctx:
+        ctx.prec = 120
+        return str(1 / Decimal(_LN2))
+
+
+def log2(a: Pair) -> Pair:
+    """``log2(a)``, as ``e + log(m) / ln 2``: exact for powers of two."""
+    x0 = jnp.log2(a.hi)
+    e, lm = _log_parts(a, x0)
+    out = add(P(e), mul(lm, _const(_words(_inv_ln2(), a.hi.dtype, 2), lm.hi)))
+    return _fixup(out, x0)
 
 
 def _log1p_small(a: Pair) -> Pair:

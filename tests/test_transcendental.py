@@ -1,5 +1,5 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""Elementary functions: exp, expm1, log, log1p, sin, cos, floor, ceil, clip."""
+"""Elementary functions: exp, expm1, log, log1p, log2, sin, cos, floor, ceil, clip."""
 
 import decimal
 import math
@@ -303,3 +303,43 @@ def test_an_explicit_accuracy_hint_is_ignored():
         x
     )
     assert isinstance(out, DoubleWord)
+
+
+def _log2_dw(x: DoubleWord) -> DoubleWord:
+    """``log2`` through dwax's own rule, whatever JAX version is installed."""
+    if hasattr(jax.lax, "log2_p"):  # JAX 0.12+: jnp.log2 binds it
+        return quax.quaxify(jnp.log2)(x)
+    # Older JAX builds jnp.log2 from log and a rounded constant: bind directly.
+    from dwax._src import prims  # noqa: PLC0415
+
+    return DoubleWord(prims.elementwise("log2", x.leaf))
+
+
+def test_log2(dtype):
+    rng = np.random.default_rng(12)
+    with decimal.localcontext() as ctx:
+        ctx.prec = 80
+        ln2 = Decimal(2).ln()
+        for lo, hi in [(1e-3, 0.9), (1.1, 1e6)]:
+            x = random_dw(rng, 64, dtype, lo, hi)
+            got = jax.jit(_log2_dw)(x)
+            ref = [d.ln() / ln2 for d in to_dec(x)]
+            assert max_rel_err(got, ref) < FTOL[dtype]
+    # Exact at powers of two; IEEE at the edges.
+    p = DoubleWord(jnp.asarray([0.25, 1.0, 8.0, 2.0**20], dtype))
+    np.testing.assert_array_equal(to_dec(_log2_dw(p)).astype(float), [-2, 0, 3, 20])
+    edge = DoubleWord(jnp.asarray([0.0, -1.0, math.inf, math.nan], dtype))
+    got = _log2_dw(edge)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        want = np.log2(np.asarray(edge.hi))
+    np.testing.assert_array_equal(np.asarray(got.hi), want)
+
+
+def test_log2_gradient(dtype):
+    x = random_dw(np.random.default_rng(13), 16, dtype, 0.5, 4.0)
+    g = jax.grad(lambda x: _log2_dw(x).hi.sum())(x)
+    with decimal.localcontext() as ctx:
+        ctx.prec = 80
+        ln2 = Decimal(2).ln()
+        ref = [1 / (d * ln2) for d in to_dec(x)]
+    assert max_rel_err(g, ref) < FTOL[dtype]

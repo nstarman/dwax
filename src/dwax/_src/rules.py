@@ -161,6 +161,12 @@ for _prim, _op in [
         lambda x, _op=_op, **_: prims.elementwise(_op, x)
     )
 
+_log2_p: Any = getattr(lax, "log2_p", None)  # a primitive of its own from JAX 0.12
+if _log2_p is not None:
+    quax.register(_log2_p, unwrap=DoubleWord)(
+        lambda x, **_: prims.elementwise("log2", x)
+    )
+
 quax.register(lax.ceil_p, unwrap=DoubleWord)(
     lambda x, **_: prims.neg(prims.elementwise("floor", prims.neg(x)))
 )
