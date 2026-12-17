@@ -47,7 +47,22 @@ class DW(metaclass=_DWMeta):
 
 @dataclass(frozen=True)
 class DWSpec(MappingSpec):
-    """`vmap` mapping spec for a `DW`: always its leading axis."""
+    """`vmap` mapping spec for a `DW`: always its leading axis.
+
+    It compares equal to the integer axis ``0``. JAX's batching rule for
+    `lax.scan` asks for a carry mapped along axis ``0`` and compares that with
+    the spec the carry already has; for a hijax value that spec is this object,
+    so without the equality `jax.vmap` of a `scan` with a double-word carry
+    raises ``StoreException: Store empty`` (from a `SpecMatchError`).
+    """
+
+    def __eq__(self, other: object) -> bool:
+        return isinstance(other, DWSpec) or (
+            isinstance(other, int) and not isinstance(other, bool) and other == 0
+        )
+
+    def __hash__(self) -> int:
+        return hash(DWSpec)
 
 
 @dataclass(frozen=True)

@@ -131,3 +131,47 @@ def test_scan_carry(dtype):
 
     ref = [((3 * v - 2) * v + 5) * v + 1 for v in to_dec(x)]
     assert max_rel_err(horner(x), ref) < TOL[dtype]
+
+
+def test_vmap_scan_carry(dtype):
+    # `vmap` of a `scan` whose carry is a double word, both orders. The scan's
+    # batching rule wants the carry mapped along axis 0 and compares it with
+    # the carry's own spec (a `DWSpec`).
+    x = random_dw(np.random.default_rng(8), 16, dtype)
+    coeffs = (3, -2, 5, 1)
+
+    def horner(x):
+        def body(acc, c):
+            return acc * x + c, None
+
+        return jax.lax.scan(body, x * 0, jnp.asarray(coeffs, x.dtype))[0]
+
+    ref = [((3 * v - 2) * v + 5) * v + 1 for v in to_dec(x)]
+
+    outside = jax.vmap(
+        quax.quaxify(horner), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=16
+    )(x)
+    assert max_rel_err(outside, ref) < TOL[dtype]
+    inside = quax.quaxify(jax.vmap(horner))(x)
+    assert max_rel_err(inside, ref) < TOL[dtype]
+
+
+def test_vmap_scan_carry_from_plain_input():
+    # A double word built from a mapped float32 input inside `quaxify`: the
+    # scan's carry starts unmapped and becomes mapped.
+    x = jnp.asarray(np.linspace(0.1, 0.9, 8), jnp.float32)
+    zero = DoubleWord.from_numpy(np.float32(0))
+
+    def f(v, zero):
+        v = v + zero
+
+        def body(acc, c):
+            return acc * v + c, None
+
+        return jax.lax.scan(body, v * 0, jnp.asarray([3, -2, 5, 1], jnp.float32))[0]
+
+    out = jax.vmap(quax.quaxify(f), in_axes=(0, None), out_axes=dwax.MAPPED)(x, zero)
+    xd = np.asarray(x, np.float64)
+    np.testing.assert_allclose(
+        out.to_numpy(np.float64), ((3 * xd - 2) * xd + 5) * xd + 1, rtol=1e-13
+    )
