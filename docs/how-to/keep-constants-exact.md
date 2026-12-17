@@ -32,22 +32,25 @@ print(np.max(np.abs(exact.to_numpy() - xs * 0.1) / (xs * 0.1)))  # 7.4e-16
 
 ## Replace functions that hide a constant
 
-`jnp.log2`, `jnp.log10` and `jnp.deg2rad` divide or multiply by a constant
-computed in the reported dtype, so they run without error at component
-precision. Write them with a `DoubleWord` constant instead:
+`jnp.log10` and `jnp.deg2rad` multiply by a constant computed in the reported
+dtype, so they run without error at component precision. Write them with a
+`DoubleWord` constant instead:
 
 ```python
-ref = np.log2(xs[1:])
+ref = np.log10(xs[1:])
 
-hidden = quax.quaxify(jnp.log2)(x)
-print(np.max(np.abs(hidden.to_numpy()[1:] - ref) / ref))  # 2.7e-09
+hidden = quax.quaxify(jnp.log10)(x)
+print(np.max(np.abs(hidden.to_numpy()[1:] - ref) / ref))  # 2.3e-08
 
-ln2 = DoubleWord.from_numpy(np.log(2))
-explicit = quax.quaxify(lambda x, c: jnp.log(x) / c)(x, ln2)
+ln10 = DoubleWord.from_numpy(np.log(10))
+explicit = quax.quaxify(lambda x, c: jnp.log(x) / c)(x, ln10)
 print(np.max(np.abs(explicit.to_numpy()[1:] - ref) / ref))  # 1.9e-15
 ```
 
-Use a float64 or better value of the constant: `np.log(2)` is float64.
+Use a float64 or better value of the constant: `np.log(10)` is float64. Write
+`jnp.log2` the same way, with `np.log(2)`: on JAX 0.10 it hides a constant too,
+and from JAX 0.12 it is a primitive of its own that dwax has no rule for, so it
+raises.
 
 ## Pass tolerances explicitly
 

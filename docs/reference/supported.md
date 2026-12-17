@@ -25,12 +25,14 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | `log`                   | a few `u²`                                                                                               | the whole range: it reduces by the exponent first                                                                                                                                                                                                                                        |
 | `sin`, `cos`            | a few `u²`                                                                                               | up to a magnitude of about `2**(p-2)` (about `4e6` for float32 components, `2e15` for float64); beyond that, the plain component-precision value with `lo = 0`. Near a zero (`x` close to a multiple of `pi/2`) the error stays about `u²` in absolute terms but grows in relative terms |
 
-`jnp.log2`, `jnp.log10` and `jnp.deg2rad` run, but only at the precision of the
-constant they use; see
+`jnp.log10` and `jnp.deg2rad` run, but only at the precision of the constant
+they use; see
 [How to keep constants at double-word precision](../how-to/keep-constants-exact.md).
 
 ### Not yet supported
 
+- `jnp.log2` from JAX 0.12, where it became a primitive of its own; on JAX 0.10
+  it runs at the precision of its constant, like `jnp.log10`.
 - Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
   exponent, and so on. Each needs its own double-word algorithm.
 - `reduce_max` and `argmax`, so `jnp.max`.

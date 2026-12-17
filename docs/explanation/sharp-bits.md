@@ -161,9 +161,9 @@ and range.
 
 The same reasoning explains a quieter failure. Some `jax.numpy` functions are
 built from supported primitives and a constant, so they run without raising but
-only at the constant's precision: `jnp.log2` divides by `log(2)` computed in the
-dtype the `DoubleWord` reports. Nothing raises, because every primitive had a
-rule; the precision was lost before dwax saw the constant.
+only at the constant's precision: `jnp.log10` multiplies by `1/log(10)` computed
+in the dtype the `DoubleWord` reports. Nothing raises, because every primitive
+had a rule; the precision was lost before dwax saw the constant.
 
 ## Cost
 
