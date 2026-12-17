@@ -105,10 +105,12 @@ by a further power of two, sum a Taylor series and square back; `log` and
 `log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
 by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are rounded
 to two or three words at trace time; `log` first reduces by the exponent,
-`log a = e ln 2 + log1p(m - 1)`. Sums use a balanced tree of double-word
-additions, so error grows like `log2(n) u²`. `dot_general` forms exact products
-in blocks along the contraction, sums each block pairwise, and accumulates the
-blocks in double-word, so memory stays bounded.
+`log a = e ln 2 + log1p(m - 1)`, and `log2 a = e + log1p(m - 1) / ln 2`, exact
+at powers of two (JAX 0.12 and later bind `log2` as a primitive of its own;
+earlier, `jnp.log2` divides `log` by a rounded `ln 2`). Sums use a balanced tree
+of double-word additions, so error grows like `log2(n) u²`. `dot_general` forms
+exact products in blocks along the contraction, sums each block pairwise, and
+accumulates the blocks in double-word, so memory stays bounded.
 
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the

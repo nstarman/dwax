@@ -208,6 +208,7 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "expm1": transcendental.expm1,
     "log": transcendental.log,
     "log1p": transcendental.log1p,
+    "log2": transcendental.log2,
     "sin": transcendental.sin,
     "cos": transcendental.cos,
     "floor": transcendental.floor,
@@ -262,6 +263,8 @@ class Elementwise(HiPrim):
                 return div(t[0], x)
             case "log1p":
                 return div(t[0], add(x, _ones_like(x)))
+            case "log2":  # 1 / (x ln 2)
+                return div(t[0], mul(x, _ln2_like(x)))
             case "sin":
                 return mul(elementwise("cos", x), t[0])
             case "cos":
@@ -314,6 +317,14 @@ class Elementwise(HiPrim):
 def _ones_like(x: DW) -> DW:
     aval = _ty(x)
     return pack(jnp.ones(aval.shape, aval.dtype), jnp.zeros(aval.shape, aval.dtype))
+
+
+def _ln2_like(x: DW) -> DW:
+    aval = _ty(x)
+    hi, lo = transcendental.ln2_words(aval.dtype)
+    return pack(
+        jnp.full(aval.shape, hi, aval.dtype), jnp.full(aval.shape, lo, aval.dtype)
+    )
 
 
 def _scale(x: DW, c: int) -> DW:

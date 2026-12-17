@@ -100,7 +100,7 @@ help for well-scaled data on hardware with no float32.
 `materialise()` raises on purpose, so `jnp.tanh(x)` is an error. Each
 transcendental needs its own double-word algorithm (argument reduction plus a
 polynomial or Newton step, as in the QD library). `exp`, `expm1`, `log`,
-`log1p`, `sin` and `cos` have one, accurate to a few `u²` (about `1e-14`
+`log1p`, `log2`, `sin` and `cos` have one, accurate to a few `u²` (about `1e-14`
 relative for float32 components, `1e-31` for float64) on well-scaled arguments.
 `log` reduces by the exponent, so it stays accurate across the whole range.
 `sin` and `cos` stay accurate up to `|x|` of about `2**(p-2)` (about `4e6` for
