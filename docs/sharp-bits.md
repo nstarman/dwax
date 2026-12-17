@@ -85,16 +85,16 @@ A float32 `DoubleWord` combined with a float64 `DoubleWord` gives a float64
 
 **The dtype it reports.** An int32-word `DoubleInt` reports int64 with
 `jax_enable_x64` on. With it off JAX has no int64, so it reports int32, as a
-float32 `DoubleWord` reports float32. Then `x.astype(jnp.int32)` is a no-op
-(it stays a `DoubleInt`; use `x.lo`, bit-cast, for the low word), and a Python
+float32 `DoubleWord` reports float32. Then `x.astype(jnp.int32)` is a no-op (it
+stays a `DoubleInt`; use `x.lo`, bit-cast, for the low word), and a Python
 integer constant in `x + c` must fit in an int32 before dwax sees it. Build wide
 constants with `DoubleInt.from_numpy`. An out-of-bounds gather (`mode="fill"`)
 fills with the pair's minimum (or maximum) where `jnp` passes the reported
 dtype's, so with x64 off an explicit `fill_value` of int32's min or max also
-becomes int64's. Likewise int64 words (an int128, with
-x64) report int64, so `astype(jnp.int64)` leaves all 128 bits in place, and
-int32 words with x64 on report int64, so there too `astype(jnp.int64)` stays a
-`DoubleInt`. Leave the type with `to_numpy`, or `astype` to another dtype.
+becomes int64's. Likewise int64 words (an int128, with x64) report int64, so
+`astype(jnp.int64)` leaves all 128 bits in place, and int32 words with x64 on
+report int64, so there too `astype(jnp.int64)` stays a `DoubleInt`. Leave the
+type with `to_numpy`, or `astype` to another dtype.
 
 **`jnp` widens small integers.** int8 and int16 words report int16 and int32.
 `jnp.sum` and `jnp.prod` widen those to the default integer, which turns the
@@ -107,8 +107,8 @@ stand-in. With x64 on it gives a float64. A `DoubleWord` converted with
 `astype(int)` still rounds to a plain integer; use `DoubleInt.from_doubleword`
 for the full width.
 
-**Loop carries start as a `DoubleInt`.** A `scan`, `fori_loop` or
-`while_loop` carry must have one type throughout, so start it as one:
+**Loop carries start as a `DoubleInt`.** A `scan`, `fori_loop` or `while_loop`
+carry must have one type throughout, so start it as one:
 `DoubleInt.from_int(jnp.zeros(n, jnp.int32))`, or `x * 0` for an existing
 `DoubleInt` `x` (`jnp.zeros_like(x)` is a plain array). Starting from a plain
 integer is a carry mismatch error.
@@ -124,27 +124,25 @@ raises; otherwise it is wrong silently.
 outside `quax.quaxify` (under `jax.jit` is fine). Inside, use `astype`.
 
 **One word width per reported dtype, inside library loops.** quax (0.5.0rc1)
-caches the quaxified body of a `scan` or `while_loop` by the body's jaxpr and the
-operands' pytree structure, not their leaf dtypes. A library function such as
-`jnp.searchsorted` has one jaxpr per *reported* dtype, so calling it on int16
+caches the quaxified body of a `scan` or `while_loop` by the body's jaxpr and
+the operands' pytree structure, not their leaf dtypes. A library function such
+as `jnp.searchsorted` has one jaxpr per _reported_ dtype, so calling it on int16
 words and then on int32 words (both report int32 with x64 off) reuses the first
 body and fails to compile. Stick to one word width per reported dtype in a
 process. (`DoubleWord`s of float32 and float64 words under x64 share this.)
 
 **Cost.** Addition and comparisons are a handful of word operations;
 multiplication about a dozen. Division and remainder are `2N` (64) sequential
-steps of long division, so they are far slower than a native division, and
-`//` and `%` each run it twice (once for the quotient, once for the remainder).
+steps of long division, so they are far slower than a native division, and `//`
+and `%` each run it twice (once for the quotient, once for the remainder).
 `.at[].set` with indices that may repeat scatters the updates' positions and
 then gathers both words from the winner, so the two words always come from the
-same update; pass `unique_indices=True` to skip that.
-`dot_general` forms every product at once, `(B, M, K, N)` of them, so its memory
-grows with the contracted size: fine for index arithmetic, not for large integer
-matrix products.
+same update; pass `unique_indices=True` to skip that. `dot_general` forms every
+product at once, `(B, M, K, N)` of them, so its memory grows with the contracted
+size: fine for index arithmetic, not for large integer matrix products.
 
 **Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`,
-`.at[].apply`, ...)
-and the `lax` integer primitives not listed in the
+`.at[].apply`, ...) and the `lax` integer primitives not listed in the
 [overview](index.md#double-word-integers). Each raises rather than truncating to
 a word.
 

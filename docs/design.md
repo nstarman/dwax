@@ -129,13 +129,13 @@ word. Two int32 words make an int64 for code that has to run with
 `jax_enable_x64` off, or where 64-bit integers are slow or missing.
 
 Integer arithmetic is exact, so most of what shapes `DoubleWord` does not apply.
-There is no error term for a compiler to fold away, and nothing to fence:
-XLA's simplifier only applies identities that hold for wrapping integers. And
-integers have no derivatives, which was the main reason for the hijax type. So
+There is no error term for a compiler to fold away, and nothing to fence: XLA's
+simplifier only applies identities that hold for wrapping integers. And integers
+have no derivatives, which was the main reason for the hijax type. So
 `DoubleInt` is a plain quax value whose one leaf holds both words, an array of
 shape `(*shape, 2)`: it needs no mapping spec for `vmap` and works through
-`scan`, `cond` and `while_loop` like any pytree. It does not appear in jaxprs
-as a type of its own. One leaf rather than two keeps a loop honest: a carry that
+`scan`, `cond` and `while_loop` like any pytree. It does not appear in jaxprs as
+a type of its own. One leaf rather than two keeps a loop honest: a carry that
 starts as a plain integer and comes back a `DoubleInt` is a shape mismatch that
 JAX reports, not two leaves that `scan` would silently misassign.
 
@@ -157,9 +157,9 @@ where XLA's integer arithmetic wraps by definition:
 - **Reductions** use `lax.reduce` over both words at once, with the pair
   operation as the reducer, so sums wrap exactly as an int64 sum would.
 
-Conversions to a float go through four `N/2`-bit limbs, each exact in the
-float, summed in double-word arithmetic, so an int64 becomes a float32
-`DoubleWord` accurate to about `2**-48`, exactly when it fits in 48 bits.
+Conversions to a float go through four `N/2`-bit limbs, each exact in the float,
+summed in double-word arithmetic, so an int64 becomes a float32 `DoubleWord`
+accurate to about `2**-48`, exactly when it fits in 48 bits.
 `DoubleInt.from_doubleword` goes back exactly (truncating or flooring).
 
 ## References
