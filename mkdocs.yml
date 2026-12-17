@@ -109,6 +109,7 @@ nav:
       - Overview: "how-to/index.md"
       - "how-to/keep-constants-exact.md"
       - "how-to/use-float64-components.md"
+      - "how-to/use-64-bit-integers-without-x64.md"
       - "how-to/vmap-a-doubleword-function.md"
       - "how-to/check-a-new-backend.md"
   - Reference:

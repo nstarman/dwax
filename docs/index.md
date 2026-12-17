@@ -15,7 +15,7 @@ have runs on it unchanged, through [quax](https://github.com/nstarman/quax).
 - **I want to learn the basics.** The [tutorial](tutorials/index.md) gets
   float64 accuracy out of float32 pairs, then differentiates and compiles it.
 - **I need to get something done.** The [how-to guides](how-to/index.md) cover
-  constants, float64 components, `vmap` and new backends.
+  constants, float64 components, 64-bit integers, `vmap` and new backends.
 - **I need to look something up.** The [reference](reference/index.md) has the
   supported operations, the error messages and the API.
 - **I want to understand how it works.** The [explanation](explanation/index.md)
@@ -23,11 +23,14 @@ have runs on it unchanged, through [quax](https://github.com/nstarman/quax).
 
 ## Installation
 
+dwax is not on PyPI yet. Install it from GitHub:
+
 ```bash
-pip install dwax
+pip install git+https://github.com/nstarman/dwax
 ```
 
-dwax needs JAX 0.10.2 or newer, and quax 0.5.0rc1 or newer.
+dwax needs JAX 0.10.2 or newer, and quax 0.5.0rc1 or newer (from
+`pyproject.toml`).
 
 ## Quick start
 
@@ -37,3 +40,9 @@ dwax needs JAX 0.10.2 or newer, and quax 0.5.0rc1 or newer.
 
 [Supported operations](reference/supported.md) lists what runs on a `DoubleWord`
 and a `DoubleInt`, and what does not yet.
+
+## Double-word integers
+
+`dwax.DoubleInt` makes an int64 from two int32 words, for code that runs with
+`jax_enable_x64` off. See
+[How to use 64-bit integers without x64](how-to/use-64-bit-integers-without-x64.md).

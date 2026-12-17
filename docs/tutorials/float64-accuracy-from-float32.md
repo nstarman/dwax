@@ -4,7 +4,8 @@ In this tutorial we will sum a slowly converging series in float32, see how much
 accuracy it loses, and then get the float64 answer back by running the same
 function on float32 pairs. At the end we will differentiate it and compile it.
 
-Everything here runs on a CPU with only dwax installed (`pip install dwax`).
+Everything here runs on a CPU with only dwax installed (see
+[Installation](../index.md#installation)).
 
 ## 1. Sum a series in float32
 

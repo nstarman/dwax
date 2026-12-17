@@ -19,11 +19,11 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 ### Accuracy of the functions
 
-| Function                | Accuracy                                                                                                 | Range                                                       |
-| ----------------------- | -------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `exp`, `expm1`, `log1p` | a few `u²` (about `1e-14` relative for float32 components, `1e-31` for float64) on well-scaled arguments | results near the bottom of the range lose `lo` to underflow |
-| `log`                   | a few `u²`                                                                                               | the whole range: it reduces by the exponent first           |
-| `sin`, `cos`            | a few `u²`                                                                                               | up to `                                                     | x   | `of about`2**(p-2)`(about`4e6`for float32 components,`1e15`for float64); beyond that, the plain component-precision value with`lo = 0`. Near a zero (`x`close to a multiple of`pi/2`) the error stays about `u²` in absolute terms but grows in relative terms |
+| Function                | Accuracy                                                                                                 | Range                                                                                                                                                                                                                                                                                    |
+| ----------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `exp`, `expm1`, `log1p` | a few `u²` (about `1e-14` relative for float32 components, `1e-31` for float64) on well-scaled arguments | results near the bottom of the range lose `lo` to underflow                                                                                                                                                                                                                              |
+| `log`                   | a few `u²`                                                                                               | the whole range: it reduces by the exponent first                                                                                                                                                                                                                                        |
+| `sin`, `cos`            | a few `u²`                                                                                               | up to a magnitude of about `2**(p-2)` (about `4e6` for float32 components, `2e15` for float64); beyond that, the plain component-precision value with `lo = 0`. Near a zero (`x` close to a multiple of `pi/2`) the error stays about `u²` in absolute terms but grows in relative terms |
 
 `jnp.log2`, `jnp.log10` and `jnp.deg2rad` run, but only at the precision of the
 constant they use; see
@@ -46,13 +46,9 @@ constant they use; see
 
 ### `vmap`
 
-Inside `quaxify`, ordinary `in_axes` work. Outside it, pass
-[`dwax.MAPPED`](api/dwax.md) for each `DoubleWord` argument and output, and
-`axis_size` when no plain array is mapped:
-
-```python
-jax.vmap(quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=n)
-```
+Inside `quaxify`, ordinary `in_axes` work. Outside it, each `DoubleWord`
+argument and output needs `dwax.MAPPED`; see
+[How to `vmap` a function of `DoubleWord`s](../how-to/vmap-a-doubleword-function.md).
 
 ## `DoubleInt`
 
@@ -72,6 +68,20 @@ Words of int8, int16, int32 and int64 (an int128, with x64) are supported.
 - Scatter with a combiner: `.at[].add`, `.at[].max`, `.at[].apply`, and so on.
 - The `lax` integer primitives not listed above.
 
-Each raises rather than truncating to a word. See
-[Sharp bits](../explanation/sharp-bits.md#double-word-integers) for the dtype a
-`DoubleInt` reports and its cost.
+Each raises rather than truncating to a word; see
+[Errors and warnings](errors.md#doubleint).
+
+### The dtype a `DoubleInt` reports
+
+JAX sees one dtype for the pair. It is twice the word width where JAX has that
+dtype, and int32 where it would be int64 with `jax_enable_x64` off.
+
+| Words | Reported, x64 off         | Reported, x64 on |
+| ----- | ------------------------- | ---------------- |
+| int8  | int16                     | int16            |
+| int16 | int32                     | int32            |
+| int32 | int32                     | int64            |
+| int64 | not allowed (`TypeError`) | int64            |
+
+[Sharp bits](../explanation/sharp-bits.md#double-word-integers) explains what
+follows from this, and what `DoubleInt` operations cost.

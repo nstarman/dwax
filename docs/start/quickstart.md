@@ -2,11 +2,7 @@
 
 Sum a function of a thousand numbers to float64 accuracy using float32 pairs.
 
-```bash
-pip install dwax
-```
-
-dwax needs JAX 0.10.2 or newer, and quax 0.5.0rc1 or newer.
+Install dwax first; see [Installation](../index.md#installation).
 
 ```python
 import jax

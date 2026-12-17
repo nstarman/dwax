@@ -59,7 +59,8 @@ words, where XLA's integer arithmetic wraps by definition:
   cross products `a.hi * b.lo + a.lo * b.hi` to the high word, modulo `2**N`.
 - **Divide** is restoring long division of the magnitudes, one quotient bit per
   step for `2N` steps in a `fori_loop`, then the signs. It follows XLA at the
-  edges: `x / 0 == -1`, `x % 0 == x`, and `min / -1` wraps to `min`.
+  edges: `lax.div(x, 0) == -1`, `lax.rem(x, 0) == x`, and `lax.div(min, -1)`
+  wraps to `min`.
 - **Compare** is lexicographic: signed `hi`, then unsigned `lo`. Sorting sorts
   by those two keys.
 - **Shifts** move bits across the word boundary, with amounts of `2N` or more

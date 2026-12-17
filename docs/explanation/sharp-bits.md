@@ -12,15 +12,17 @@ trusting results on a GPU, TPU or Apple GPU.
 rounded product into a following add or subtract. That breaks Dekker's
 TwoProduct, which subtracts the rounded product back off. On x86,
 `jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
-20% of elements. So by default `dwax.eft.two_prod` never lets a rounded product
-enter an addition: it rounds each operand to its top `p // 2` bits with integer
+20% of elements (23% of a million standard-normal float32 triples, JAX 0.10.2 on
+x86-64). So by default `dwax.eft.two_prod` never lets a rounded product enter an
+addition: it rounds each operand to its top `p // 2` bits with integer
 arithmetic on the bits ([`split_bits`](../reference/api/eft.md)), so both halves
 fit in `p // 2` bits and the four partial products are exact for every float
 dtype, and sums them with TwoSum. An FMA on an exact product changes nothing.
-The cost is about 24 flops (plus the rescaling selects below, about 1.25× in
-all) and an error term rounded at most twice: `p + e` equals `a * b` to
-`2**(1 - 2p)` (about 7e-15 for float32). Operands are rescaled by powers of two
-where a partial product would otherwise overflow or flush to zero. The exact
+The cost is about 24 flops, plus about 25 compares, selects and power-of-two
+multiplies for the rescaling below (counted in `dwax.eft.two_prod`'s docstring)
+and an error term rounded at most twice (the bound is in
+[Algorithms](algorithms.md#floating-point)). Operands are rescaled by powers of
+two where a partial product would otherwise overflow or flush to zero. The exact
 Veltkamp version, which relies on a select trick that is verified on XLA:CPU
 only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
 inside Triton kernels, which contract multiply-adds by default. The choice is
@@ -28,13 +30,13 @@ part of JAX's cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
-seven digits under `jit`. Every constant or plain array entering a `DoubleWord`,
-and every double-word operand of an operation (which covers a `DoubleWord` built
-from constants inside `jit` or captured from outside it), passes through
-`lax.optimization_barrier`, which XLA cannot see through. Pallas kernels lower
-the barrier as an identity, since their compilers run no such simplifier.
-Importing `dwax` registers that identity for every Pallas Triton and Mosaic TPU
-kernel, not only dwax's.
+seven digits under `jit` (noted in `dwax/_src/rules.py`). Every constant or
+plain array entering a `DoubleWord`, and every double-word operand of an
+operation (which covers a `DoubleWord` built from constants inside `jit` or
+captured from outside it), passes through `lax.optimization_barrier`, which XLA
+cannot see through. Pallas kernels lower the barrier as an identity, since their
+compilers run no such simplifier. Importing `dwax` registers that identity for
+every Pallas Triton and Mosaic TPU kernel, not only dwax's.
 
 **Excess precision.** XLA:GPU removes a `float64 -> float32 -> float64` round
 trip, so splitting a traced float64 into `(hi, lo)` gave `lo = 0`. A barrier on
@@ -85,45 +87,32 @@ A float32 `DoubleWord` combined with a float64 `DoubleWord` gives a float64
 
 ## Double-word integers
 
-**The dtype it reports.** An int32-word `DoubleInt` reports int64 with
-`jax_enable_x64` on. With it off JAX has no int64, so it reports int32, as a
-float32 `DoubleWord` reports float32. Then `x.astype(jnp.int32)` is a no-op (it
-stays a `DoubleInt`; use `x.lo`, bit-cast, for the low word), and a Python
-integer constant in `x + c` must fit in an int32 before dwax sees it. Build wide
-constants with `DoubleInt.from_numpy`. An out-of-bounds gather (`mode="fill"`)
-fills with the pair's minimum (or maximum) where `jnp` passes the reported
-dtype's, so with x64 off an explicit `fill_value` of int32's min or max also
-becomes int64's. Likewise int64 words (an int128, with x64) report int64, so
-`astype(jnp.int64)` leaves all 128 bits in place, and int32 words with x64 on
-report int64, so there too `astype(jnp.int64)` stays a `DoubleInt`. Leave the
-type with `to_numpy`, or `astype` to another dtype.
+**The dtype it reports.** A `DoubleInt` has to report some JAX dtype, and with
+`jax_enable_x64` off JAX has no int64, so an int32-word `DoubleInt` reports
+int32, just as a float32 `DoubleWord` reports float32. The width it holds and
+the width it reports then differ, and a few things follow that look wrong until
+you know this. `x.astype(jnp.int32)` is a no-op that leaves it a `DoubleInt`. A
+Python integer constant in `x + c` is cut to int32 before dwax sees it. An
+out-of-bounds gather with `mode="fill"` fills with the pair's minimum or maximum
+where `jnp` would pass the reported dtype's. With x64 on the same holds one
+width up: int64 words (an int128) report int64, so `astype(jnp.int64)` leaves
+all 128 bits in place. The full table is in
+[Supported operations](../reference/supported.md#the-dtype-a-doubleint-reports),
+and
+[How to use 64-bit integers without x64](../how-to/use-64-bit-integers-without-x64.md)
+covers the patterns that follow from it: building wide constants, `jnp.sum`'s
+`dtype`, loop carries and conversions.
 
-**`jnp` widens small integers.** int8 and int16 words report int16 and int32.
-`jnp.sum` and `jnp.prod` widen those to the default integer, which turns the
-`DoubleInt` into a plain array first. Pass `dtype=x.dtype` to keep it.
-
-**Converting to float.** With x64 off, `astype(jnp.float32)` (and so mixed
-integer and float arithmetic, which `jnp` does by converting the integer) gives
-a `DoubleWord` accurate to about `2**-48`: the float64 stand-in for the int64
-stand-in. With x64 on it gives a float64. A `DoubleWord` converted with
-`astype(int)` still rounds to a plain integer; use `DoubleInt.from_doubleword`
-for the full width.
-
-**Loop carries start as a `DoubleInt`.** A `scan`, `fori_loop` or `while_loop`
-carry must have one type throughout, so start it as one:
-`DoubleInt.from_int(jnp.zeros(n, jnp.int32))`, or `x * 0` for an existing
-`DoubleInt` `x` (`jnp.zeros_like(x)` is a plain array). Starting from a plain
-integer is a carry mismatch error.
+**Converting to float keeps the width.** With x64 off, `astype(jnp.float32)`,
+and so mixed integer and float arithmetic, which `jnp` does by converting the
+integer, gives a `DoubleWord` accurate to about `2**-48`: the float64 stand-in
+for the int64 stand-in. With x64 on it gives a float64.
 
 **`vmap` axes stay within the value.** Both words live in one array with a
 trailing axis of 2, so a `jax.vmap` axis on a `DoubleInt` must be non-negative
 and below its own rank: `in_axes=-1`, or an axis equal to the rank, would map
 the word axis. Where the result no longer ends in an axis of 2, reading it
 raises; otherwise it is wrong silently.
-
-**Conversions run outside `quaxify`.** `DoubleInt.from_doubleword` and
-`DoubleInt.to_doubleword` take and return the values themselves, so call them
-outside `quax.quaxify` (under `jax.jit` is fine). Inside, use `astype`.
 
 **One word width per reported dtype, inside library loops.** quax (0.5.0rc1)
 caches the quaxified body of a `scan` or `while_loop` by the body's jaxpr and
@@ -143,10 +132,8 @@ same update; pass `unique_indices=True` to skip that. `dot_general` forms every
 product at once, `(B, M, K, N)` of them, so its memory grows with the contracted
 size: fine for index arithmetic, not for large integer matrix products.
 
-**Not yet supported:** scatter with a combiner (`.at[].add`, `.at[].max`,
-`.at[].apply`, ...) and the `lax` integer primitives not listed in the
-[supported operations](../reference/supported.md#doubleint). Each raises rather
-than truncating to a word.
+What does not run yet is listed under
+[Supported operations](../reference/supported.md#doubleint).
 
 ## Range is the component dtype's
 
@@ -180,13 +167,13 @@ rule; the precision was lost before dwax saw the constant.
 
 ## Cost
 
-A double-word operation is roughly 10 to 40 component operations. Measured on
-XLA:CPU with float32 components, against native float64: an elementwise multiply
-was 2 to 3.5× slower, a division about 9×, and a large sum about 24× (the
-pairwise tree is not fused into one loop). TODO(verify): the script, machine and
-date behind these timings. On a CPU with native float64, float32 pairs are
-therefore a test bed; the point is hardware where float64 is missing or slow, or
-precision past float64.
+A double-word operation is roughly 10 to 40 component operations (TODO(verify):
+counted from which kernels). Measured on XLA:CPU with float32 components,
+against native float64: an elementwise multiply was 2 to 3.5× slower, a division
+about 9×, and a large sum about 24× (the pairwise tree is not fused into one
+loop). TODO(verify): the script, machine and date behind these timings. On a CPU
+with native float64, float32 pairs are therefore a test bed; the point is
+hardware where float64 is missing or slow, or precision past float64.
 
 ## Kernels are opt-in
 
