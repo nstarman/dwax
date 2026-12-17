@@ -216,6 +216,12 @@ def log(a: Pair) -> Pair:
     return _fixup(add(eln2, lm), x0)
 
 
+def ln2_words(dtype: Any) -> tuple[Any, Any]:
+    """``ln 2`` as two words of `dtype`, most significant first."""
+    hi, lo, *_ = _words(_LN2, dtype, 2)
+    return hi, lo
+
+
 @functools.cache
 def _inv_ln2() -> str:
     with localcontext() as ctx:

@@ -321,7 +321,7 @@ def _ones_like(x: DW) -> DW:
 
 def _ln2_like(x: DW) -> DW:
     aval = _ty(x)
-    hi, lo = transcendental._words(transcendental._LN2, aval.dtype, 2)  # noqa: SLF001
+    hi, lo = transcendental.ln2_words(aval.dtype)
     return pack(
         jnp.full(aval.shape, hi, aval.dtype), jnp.full(aval.shape, lo, aval.dtype)
     )
