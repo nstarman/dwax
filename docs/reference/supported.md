@@ -9,7 +9,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Kind        | Operations                                                                                                                                           |
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                            |
-| Functions   | `exp`, `expm1`, `log`, `log1p`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                           |
+| Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                   |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                             |
 | Reductions  | `sum` (pairwise), `mean`, `var`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                  |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `squeeze`, `flip`, `astype` |
@@ -22,17 +22,16 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Function                | Accuracy                                                                                                 | Range                                                                                                                                                                                                                                                                                    |
 | ----------------------- | -------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `exp`, `expm1`, `log1p` | a few `u²` (about `1e-14` relative for float32 components, `1e-31` for float64) on well-scaled arguments | results near the bottom of the range lose `lo` to underflow                                                                                                                                                                                                                              |
-| `log`                   | a few `u²`                                                                                               | the whole range: it reduces by the exponent first                                                                                                                                                                                                                                        |
+| `log`, `log2`           | a few `u²`                                                                                               | the whole range: it reduces by the exponent first                                                                                                                                                                                                                                        |
 | `sin`, `cos`            | a few `u²`                                                                                               | up to a magnitude of about `2**(p-2)` (about `4e6` for float32 components, `2e15` for float64); beyond that, the plain component-precision value with `lo = 0`. Near a zero (`x` close to a multiple of `pi/2`) the error stays about `u²` in absolute terms but grows in relative terms |
 
-`jnp.log10` and `jnp.deg2rad` run, but only at the precision of the constant
-they use; see
+`log2` is accurate from JAX 0.12, where it is a primitive of its own; on JAX
+0.10, `jnp.log2` divides by a rounded `ln 2`. `jnp.log10` and `jnp.deg2rad` run,
+but only at the precision of the constant they use; see
 [How to keep constants at double-word precision](../how-to/keep-constants-exact.md).
 
 ### Not yet supported
 
-- `jnp.log2` from JAX 0.12, where it became a primitive of its own; on JAX 0.10
-  it runs at the precision of its constant, like `jnp.log10`.
 - Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
   exponent, and so on. Each needs its own double-word algorithm.
 - `reduce_max` and `argmax`, so `jnp.max`.

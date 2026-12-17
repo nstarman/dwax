@@ -47,10 +47,10 @@ explicit = quax.quaxify(lambda x, c: jnp.log(x) / c)(x, ln10)
 print(np.max(np.abs(explicit.to_numpy()[1:] - ref) / ref))  # 1.9e-15
 ```
 
-Use a float64 or better value of the constant: `np.log(10)` is float64. Write
-`jnp.log2` the same way, with `np.log(2)`: on JAX 0.10 it hides a constant too,
-and from JAX 0.12 it is a primitive of its own that dwax has no rule for, so it
-raises.
+Use a float64 or better value of the constant: `np.log(10)` is float64. On JAX
+0.10, `jnp.log2` hides a constant too, so write it the same way, with
+`np.log(2)`; from JAX 0.12 it is a primitive of its own, and dwax's rule for it
+is accurate.
 
 ## Pass tolerances explicitly
 
