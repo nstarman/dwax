@@ -108,6 +108,7 @@ nav:
       - "tutorials/int64-timestamps-without-x64.md"
   - How-to guides:
       - Overview: "how-to/index.md"
+      - "how-to/make-a-doubleword.md"
       - "how-to/keep-constants-exact.md"
       - "how-to/use-float64-components.md"
       - "how-to/use-64-bit-integers-without-x64.md"

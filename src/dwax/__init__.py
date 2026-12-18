@@ -8,7 +8,7 @@ It is built on `quax`, so existing JAX code runs on it unchanged:
 
 >>> import jax, jax.numpy as jnp, numpy as np, quax
 >>> import dwax
->>> x = dwax.DoubleWord.from_numpy(np.array([1.0, 2.0, 3.0]) / 3)
+>>> x = dwax.DoubleWord.from_(np.array([1.0, 2.0, 3.0]) / 3)  # f64 -> 2 x f32
 >>> y = jax.jit(quax.quaxify(lambda x: jnp.sum(x * x)))(x)
 >>> bool(abs(y.to_numpy() - 14 / 9) < 1e-13)
 True
@@ -31,6 +31,7 @@ import warnings as _warnings
 
 from . import eft
 from ._src import (
+    constructors as _constructors,  # noqa: F401  # registers `from_`
     int_rules as _int_rules,  # noqa: F401  # registers the rules
     rules as _rules,  # noqa: F401  # registers the quax rules
 )

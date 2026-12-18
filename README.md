@@ -48,7 +48,7 @@ import numpy as np
 import quax
 import dwax
 
-x = dwax.DoubleWord.from_numpy(np.linspace(0.5, 2.0, 1000))  # float32 parts
+x = dwax.DoubleWord.from_(np.linspace(0.5, 2.0, 1000))  # float32 (hi, lo) pairs
 
 
 @jax.jit
