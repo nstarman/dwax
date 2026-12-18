@@ -1,7 +1,7 @@
 # Work with nanosecond timestamps without x64
 
-In this tutorial we will take four nanosecond timestamps, see JAX lose them
-with `jax_enable_x64` off, and then do exact 64-bit arithmetic on them with
+In this tutorial we will take four nanosecond timestamps, see JAX lose them with
+`jax_enable_x64` off, and then do exact 64-bit arithmetic on them with
 `DoubleInt`, a pair of int32 words. We will find the gaps between them, the hour
 of day of each, and the gaps in seconds, and compile it at the end.
 
@@ -12,8 +12,8 @@ Everything here runs on a CPU with only dwax installed (see
 
 ## 1. Lose the timestamps in int32
 
-A nanosecond timestamp is an int64: the number of nanoseconds since 1970.
-NumPy makes four of them:
+A nanosecond timestamp is an int64: the number of nanoseconds since 1970. NumPy
+makes four of them:
 
 ```python
 import numpy as np

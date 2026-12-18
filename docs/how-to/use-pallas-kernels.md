@@ -26,7 +26,9 @@ b = dwax.DoubleWord.from_numpy(rng.normal(size=(96, 32)))
 
 matmul = jax.jit(quax.quaxify(lambda a, b: a @ b))
 c = matmul(a, b)
-print(np.max(np.abs(c.to_numpy() - a.to_numpy() @ b.to_numpy())))  # 5.186961971048731e-13
+print(
+    np.max(np.abs(c.to_numpy() - a.to_numpy() @ b.to_numpy()))
+)  # 5.186961971048731e-13
 ```
 
 On a GPU or TPU this compiles the kernel; elsewhere it runs it through Pallas's
@@ -119,9 +121,8 @@ Kernel compilers can rewrite floating-point code in ways that break double-word
 arithmetic. Before trusting results on a GPU or TPU, run dwax's probes and
 hardware tests there, as in
 [How to check dwax on a new backend](check-a-new-backend.md). The kernel tests
-are in `tests/test_kernels.py` (dwax's own kernels) and the
-"Inside a Pallas kernel" section of `tests/test_backends.py` (a kernel like the
-one above).
+are in `tests/test_kernels.py` (dwax's own kernels) and the "Inside a Pallas
+kernel" section of `tests/test_backends.py` (a kernel like the one above).
 
 ## See also
 
