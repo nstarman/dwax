@@ -66,6 +66,11 @@ Use pytest to run the unit checks:
 pytest
 ```
 
+The same session also runs the examples in `README.md`, the `docs/` pages and
+the docstrings under `src/`, collected by [Sybil](https://sybil.readthedocs.io)
+(see `conftest.py`). Each ` ```python ` block on a page runs after the blocks
+above it. To skip a block, put `<!-- skip: next -->` before it.
+
 # Coverage
 
 Use pytest-cov to generate coverage reports:

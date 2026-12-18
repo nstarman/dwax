@@ -1,49 +1,101 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""Doctest configuration."""
+"""Doctest configuration.
+
+Sybil collects the examples in ``README.md``, the ``docs/`` pages and the
+docstrings under ``src/`` as tests, so every ``pytest`` session runs them
+alongside the unit tests. pytest's own doctest plugin is off (``-p no:doctest``
+in ``pyproject.toml``) so nothing is collected twice.
+"""
 
 import platform
+from collections.abc import Callable, Iterable, Sequence
 from doctest import ELLIPSIS, NORMALIZE_WHITESPACE
+from typing import Any
 
-from sybil import Sybil
-from sybil.parsers import markdown
-from sybil.parsers.rest import DocTestParser, PythonCodeBlockParser, SkipParser
+from sybil import Document, Region, Sybil
+from sybil.evaluators.doctest import DocTestEvaluator
+from sybil.evaluators.python import PythonEvaluator
+from sybil.parsers import myst
+from sybil.parsers.abstract.codeblock import PythonDocTestOrCodeBlockParser
+from sybil.parsers.abstract.doctest import DocTestStringParser
 
-# TODO: stop skipping doctests on Windows when there is uniform support for
-#       numpy 2.0+ scalar repr. On windows it is printed as 1.0 instead of
-#       `np.float64(1.0)`.
-parsers = (
-    [DocTestParser(optionflags=ELLIPSIS | NORMALIZE_WHITESPACE)]
-    if platform.system() != "Windows"
-    else []
-) + [
-    PythonCodeBlockParser(),
-    SkipParser(),
-]
+optionflags = ELLIPSIS | NORMALIZE_WHITESPACE
 
-rst_and_py = Sybil(parsers=parsers, patterns=["*.rst", "*.py"])
+# TODO: stop skipping `>>>` doctests on Windows when there is uniform support
+#       for numpy 2.0+ scalar repr. On windows it is printed as 1.0 instead of
+#       `np.float64(1.0)`. Plain code blocks still run there.
+RUN_DOCTESTS = platform.system() != "Windows"
 
 
-def _save_x64(namespace: dict) -> None:
+class PlainDocTestParser:
+    """Parser for plain >>> doctests in Python docstrings."""
+
+    def __init__(self, doctest_optionflags: int = 0) -> None:
+        self.doctest_parser = DocTestStringParser(DocTestEvaluator(doctest_optionflags))
+
+    def __call__(self, document: Document) -> Iterable[Region]:
+        """Parse plain doctest prompts from Python docstring text."""
+        yield from self.doctest_parser(document.text, document.path)
+
+
+class PyconCodeBlockParser(PythonDocTestOrCodeBlockParser):
+    """Parser for MyST pycon code blocks with doctest evaluation."""
+
+    def __init__(
+        self,
+        future_imports: Sequence[str] = (),
+        doctest_optionflags: int = 0,
+    ) -> None:
+        """Initialize parser state."""
+        self.doctest_parser = DocTestStringParser(DocTestEvaluator(doctest_optionflags))
+        self.codeblock_parser = myst.CodeBlockParser(
+            language="pycon",
+            evaluator=PythonEvaluator(future_imports),
+        )
+
+
+def _save_x64(namespace: dict[str, Any]) -> None:
     import jax  # noqa: PLC0415
 
     namespace["_x64_before"] = jax.config.read("jax_enable_x64")
 
 
-def _restore_x64(namespace: dict) -> None:
+def _restore_x64(namespace: dict[str, Any]) -> None:
     """Undo a page's `jax_enable_x64` switch, so later tests run as configured."""
     import jax  # noqa: PLC0415
 
     jax.config.update("jax_enable_x64", namespace["_x64_before"])
 
 
-# The ```python blocks of the docs pages, each run after the blocks above it on
-# the same page. The generated API pages hold no examples.
-docs_markdown = Sybil(
-    parsers=[markdown.PythonCodeBlockParser(), markdown.SkipParser()],
-    patterns=["docs/**/*.md"],
+# Each code block on a page runs after the ones above it, in the same namespace.
+markdown_parsers: Sequence[Callable[[Document], Iterable[Region]]] = [
+    *(
+        [
+            PyconCodeBlockParser(doctest_optionflags=optionflags),
+            myst.DocTestDirectiveParser(optionflags=optionflags),
+        ]
+        if RUN_DOCTESTS
+        else []
+    ),
+    myst.PythonCodeBlockParser(doctest_optionflags=optionflags),
+    myst.SkipParser(),
+]
+
+docs = Sybil(
+    parsers=markdown_parsers,
+    patterns=["*.md"],
+    # The generated API pages hold no examples.
     excludes=["docs/reference/api/*"],
     setup=_save_x64,
     teardown=_restore_x64,
 )
+python = Sybil(
+    parsers=[
+        myst.SkipParser(),
+        myst.PythonCodeBlockParser(doctest_optionflags=optionflags),
+        *([PlainDocTestParser(optionflags)] if RUN_DOCTESTS else []),
+    ],
+    patterns=["*.py"],
+)
 
-pytest_collect_file = (rst_and_py + docs_markdown).pytest()
+pytest_collect_file = (docs + python).pytest()
