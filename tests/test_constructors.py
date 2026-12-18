@@ -2,6 +2,8 @@
 """The `from_` constructors of `DoubleWord` and `DoubleInt`."""
 
 from collections.abc import Iterator
+from decimal import Decimal
+from fractions import Fraction
 
 import jax
 import jax.numpy as jnp
@@ -78,6 +80,50 @@ def test_dtype_keyword():
     assert abs(x.to_numpy()[0] - 1 / 3) < 1e-6
 
 
+@pytest.mark.parametrize(
+    ("dtype", "bits"), [(jnp.float32, 47), (jnp.float16, 21)], ids=["f32", "f16"]
+)
+def test_fraction_is_exact(dtype, bits):
+    q = Fraction(1, 3)
+    x = DoubleWord.from_(q, dtype=dtype)
+    assert x.component_dtype == dtype
+    hi, lo = _parts(x)
+    err = Fraction(float(hi)) + Fraction(float(lo)) - q
+    assert abs(err) <= q * Fraction(1, 2**bits)
+
+
+@pytest.mark.usefixtures("x64")
+def test_fraction_float64_beats_float64():
+    q = Fraction(1, 3)
+    x = DoubleWord.from_(q, dtype=jnp.float64)
+    hi, lo = _parts(x)
+    err = Fraction(float(hi)) + Fraction(float(lo)) - q
+    assert abs(err) <= q * Fraction(1, 2**100)
+
+
+def test_decimal_is_exact():
+    x = DoubleWord.from_(Decimal("0.1"))
+    hi, lo = _parts(x)
+    err = Fraction(float(hi)) + Fraction(float(lo)) - Fraction(1, 10)
+    assert abs(err) <= Fraction(1, 10) * Fraction(1, 2**47)
+
+
+@pytest.mark.usefixtures("x64")
+def test_decimal_float64_is_exact_tenth():
+    x = DoubleWord.from_(Decimal("0.1"), dtype=jnp.float64)
+    hi, lo = _parts(x)
+    err = Fraction(float(hi)) + Fraction(float(lo)) - Fraction(1, 10)
+    assert abs(err) <= Fraction(1, 10) * Fraction(1, 2**100)
+    assert lo != 0  # 1/10 exactly, not the float64 nearest it
+
+
+@pytest.mark.parametrize("v", ["inf", "-inf", "nan"])
+def test_decimal_non_finite(v):
+    hi, lo = _parts(DoubleWord.from_(Decimal(v)))
+    np.testing.assert_array_equal(hi, np.float32(v))
+    assert lo == 0
+
+
 def test_two_parts_normalise():
     x = DoubleWord.from_(np.float32(1.0), np.float32(1.0))  # not normalised
     hi, lo = _parts(x)
@@ -120,7 +166,7 @@ def test_subclass_cls():
 
 def test_no_method():
     with pytest.raises(Exception, match="from_"):
-        DoubleWord.from_("0.1")
+        DoubleWord.from_(object())
 
 
 # ---------------------------------------------------------------------------

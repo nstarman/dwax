@@ -10,6 +10,8 @@ quax rules have.
 
 __all__: tuple[str, ...] = ()
 
+from decimal import Decimal
+from fractions import Fraction
 from typing import Any
 
 import jax
@@ -26,6 +28,14 @@ HostLike = np.ndarray | np.generic | bool | int | float | list[Any] | tuple[Any,
 
 # ---------------------------------------------------------------------------
 # DoubleWord
+
+
+def _round_fraction(cls: type[DoubleWord], x: Fraction, dtype: Any) -> DoubleWord:
+    """Round `x` to ``hi + lo`` of `dtype`, forming the remainder exactly."""
+    dtype = jnp.dtype(dtype)
+    hi = np.asarray(float(x), dtype)
+    lo = np.asarray(float(x - Fraction(float(hi))), dtype)
+    return cls.from_parts(hi, lo)
 
 
 @DoubleWord.from_.dispatch
@@ -69,6 +79,50 @@ def from_array_dw(
 
     """
     return cls(_lift(x, jnp.dtype(dtype)))
+
+
+@DoubleWord.from_.dispatch
+def from_fraction_dw(
+    cls: type[DoubleWord], x: Fraction, /, *, dtype: Any = jnp.float32
+) -> DoubleWord:
+    """Round an exact rational to two words of `dtype`.
+
+    The remainder ``x - hi`` is formed exactly, so a float64 pair keeps the
+    full ~106 bits, more than any float64 input to `from_numpy` can carry.
+
+    Examples
+    --------
+    >>> from fractions import Fraction
+    >>> from dwax import DoubleWord
+    >>> x = DoubleWord.from_(Fraction(1, 3))
+    >>> float(x.hi), float(x.lo)
+    (0.3333333432674408, -9.934107758624577e-09)
+
+    """
+    return _round_fraction(cls, x, dtype)
+
+
+@DoubleWord.from_.dispatch
+def from_decimal_dw(
+    cls: type[DoubleWord], x: Decimal, /, *, dtype: Any = jnp.float32
+) -> DoubleWord:
+    """Round a decimal to two words of `dtype`, exactly (via `Fraction`).
+
+    Non-finite values (``inf``, ``nan``) become ``hi`` with ``lo = 0``.
+
+    Examples
+    --------
+    >>> from decimal import Decimal
+    >>> from dwax import DoubleWord
+    >>> x = DoubleWord.from_(Decimal("0.1"))
+    >>> float(x.hi), float(x.lo)
+    (0.10000000149011612, -1.4901161415892261e-09)
+
+    """
+    if not x.is_finite():
+        hi = np.asarray(float(x), jnp.dtype(dtype))
+        return cls(hi, np.zeros_like(hi))
+    return _round_fraction(cls, Fraction(x), dtype)
 
 
 @DoubleWord.from_.dispatch

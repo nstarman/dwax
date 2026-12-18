@@ -44,6 +44,7 @@ with jax.enable_x64(True):
 | Call                                | Gives                                                                                        |
 | ----------------------------------- | -------------------------------------------------------------------------------------------- |
 | `DoubleWord.from_(v, dtype=...)`    | `v` (NumPy, Python, list, or JAX array) split into two words of `dtype` (float32 by default) |
+| `DoubleWord.from_(q, dtype=...)`    | a `fractions.Fraction` or `decimal.Decimal`, rounded exactly to two words                    |
 | `DoubleWord.from_(hi, lo)`          | the pair, normalised (as `from_parts`)                                                       |
 | `DoubleWord.from_(dw, dtype=...)`   | the same value, components widened or rounded to `dtype`                                     |
 | `DoubleWord.from_(di, dtype=...)`   | a `DoubleInt` to double-word accuracy                                                        |
@@ -51,27 +52,33 @@ with jax.enable_x64(True):
 | `DoubleInt.from_(hi, lo)`           | the two words                                                                                |
 | `DoubleInt.from_(dw, rounding=...)` | a `DoubleWord` rounded exactly to an integer                                                 |
 
-`DoubleWord.from_.methods` lists the registered methods. To accept a type of
-your own, register a method. Here, an exact `Fraction` is rounded straight to
-two words:
+A `Fraction` or a `Decimal` is the way to give a constant more digits than a
+float64 holds, for float64 components especially:
 
 ```python
+from decimal import Decimal
 from fractions import Fraction
-from typing import Any
 
-from dwax import DoubleWord
+third = DoubleWord.from_(Fraction(1, 3))  # hi + lo is 1/3 to about 48 bits
+tenth = DoubleWord.from_(Decimal("0.1"))  # 1/10, not the float64 nearest it
+```
+
+`DoubleWord.from_.methods` lists the registered methods. To accept a type of
+your own, register a method. Here, a string is parsed as a `Decimal` and handed
+on:
+
+```python
+from typing import Any
 
 
 @DoubleWord.from_.dispatch
-def from_fraction(
-    cls: type[DoubleWord], x: Fraction, /, *, dtype: Any = jnp.float32
+def from_str(
+    cls: type[DoubleWord], x: str, /, *, dtype: Any = jnp.float32
 ) -> DoubleWord:
-    hi = np.asarray(float(x), dtype)
-    lo = np.asarray(float(x - Fraction(float(hi))), dtype)
-    return cls.from_parts(hi, lo)
+    return cls.from_(Decimal(x), dtype=dtype)
 
 
-x = DoubleWord.from_(Fraction(1, 3))
+x = DoubleWord.from_("0.1")
 print(x.component_dtype)  # float32
-print(abs(x.to_numpy() - 1 / 3) < 1e-15)  # True
+print(abs(x.to_numpy() - 0.1) < 1e-15)  # True
 ```

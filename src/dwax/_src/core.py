@@ -118,6 +118,9 @@ class DoubleWord(HiValue):
           values (NumPy arrays, Python numbers, lists) are split in NumPy, as
           `from_numpy` does; JAX arrays are split on device, so this also
           works under `jax.jit`.
+        - ``from_(q: Fraction | Decimal, *, dtype=jnp.float32)``: an exact
+          rational or decimal, rounded to two words with no float64 step in
+          between.
         - ``from_(hi, lo)``: two components, normalised as `from_parts` does.
         - ``from_(x: DoubleWord, *, dtype=None)``: the same value, with its
           components widened or rounded to `dtype` if given.
