@@ -181,6 +181,8 @@ hardware where float64 is missing or slow, or precision past float64.
 kernels. They are tested on CPU through Pallas's interpreter only, and are not
 yet tuned (or confirmed to compile) for TPU and GPU, so the default `"auto"`
 mode uses the reference implementation everywhere for now.
+[How to use Pallas kernels with dwax](../how-to/use-pallas-kernels.md) covers
+turning them on, and running dwax arithmetic inside a kernel of your own.
 
 ## Fast math breaks everything
 

@@ -9,7 +9,6 @@ If you already use dwax and have a specific problem, the
 1. [Get float64 accuracy from float32 pairs](float64-accuracy-from-float32.md).
    Sum a series in float32, lose half the digits, and get them back with float32
    pairs; then differentiate and compile it.
-
-## Not yet written
-
-- **A tutorial for `DoubleInt`**: int64 arithmetic with `jax_enable_x64` off.
+2. [Work with nanosecond timestamps without x64](int64-timestamps-without-x64.md).
+   Watch int32 drop the top of int64 timestamps, then do exact 64-bit arithmetic
+   on them with `DoubleInt`, a pair of int32 words.
