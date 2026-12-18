@@ -116,67 +116,149 @@ def _lift_all(*xs: Operand) -> list[DW]:
 # `**_` ignores the primitive params these do not use (`out_dtype`,
 # `accuracy`, `out_sharding`, ...), as the rules did before `unwrap=`.
 
-for _prim, _op in [
-    (lax.add_p, "add"),
-    (lax.sub_p, "sub"),
-    (lax.mul_p, "mul"),
-    (lax.div_p, "div"),
-    (lax.max_p, "max"),
-    (lax.min_p, "min"),
-]:
-    quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, y, _op=_op, **_: prims.elementwise(_op, x, y)
-    )
 
-if _add_any_p is not None:
-    quax.register(_add_any_p, unwrap=DoubleWord)(
-        lambda x, y, **_: prims.elementwise("add", x, y)
-    )
+@quax.register(lax.add_p, unwrap=DoubleWord)
+def add_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("add", x, y)
 
-for _prim, _op in [
-    (lax.lt_p, "lt"),
-    (lax.le_p, "le"),
-    (lax.gt_p, "gt"),
-    (lax.ge_p, "ge"),
-    (lax.eq_p, "eq"),
-    (lax.ne_p, "ne"),
-]:
-    quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, y, _op=_op, **_: prims.compare(_op, x, y)
-    )
 
-for _prim, _op in [
-    (lax.neg_p, "neg"),
-    (lax.abs_p, "abs"),
-    (lax.sign_p, "sign"),
-    (lax.sqrt_p, "sqrt"),
-    (lax.exp_p, "exp"),
-    (lax.expm1_p, "expm1"),
-    (lax.log_p, "log"),
-    (lax.log1p_p, "log1p"),
-    (lax.sin_p, "sin"),
-    (lax.cos_p, "cos"),
-    (lax.floor_p, "floor"),
-]:
-    quax.register(_prim, unwrap=DoubleWord)(
-        lambda x, _op=_op, **_: prims.elementwise(_op, x)
-    )
+@quax.register(lax.sub_p, unwrap=DoubleWord)
+def sub_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("sub", x, y)
+
+
+@quax.register(lax.mul_p, unwrap=DoubleWord)
+def mul_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("mul", x, y)
+
+
+@quax.register(lax.div_p, unwrap=DoubleWord)
+def div_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("div", x, y)
+
+
+@quax.register(lax.max_p, unwrap=DoubleWord)
+def max_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("max", x, y)
+
+
+@quax.register(lax.min_p, unwrap=DoubleWord)
+def min_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("min", x, y)
+
+
+if _add_any_p is not None:  # cotangent accumulation
+    quax.register(_add_any_p, unwrap=DoubleWord)(add_dw)
+
+
+@quax.register(lax.lt_p, unwrap=DoubleWord)
+def lt_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("lt", x, y)
+
+
+@quax.register(lax.le_p, unwrap=DoubleWord)
+def le_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("le", x, y)
+
+
+@quax.register(lax.gt_p, unwrap=DoubleWord)
+def gt_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("gt", x, y)
+
+
+@quax.register(lax.ge_p, unwrap=DoubleWord)
+def ge_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("ge", x, y)
+
+
+@quax.register(lax.eq_p, unwrap=DoubleWord)
+def eq_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("eq", x, y)
+
+
+@quax.register(lax.ne_p, unwrap=DoubleWord)
+def ne_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("ne", x, y)
+
+
+@quax.register(lax.neg_p, unwrap=DoubleWord)
+def neg_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("neg", x)
+
+
+@quax.register(lax.abs_p, unwrap=DoubleWord)
+def abs_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("abs", x)
+
+
+@quax.register(lax.sign_p, unwrap=DoubleWord)
+def sign_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("sign", x)
+
+
+@quax.register(lax.sqrt_p, unwrap=DoubleWord)
+def sqrt_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("sqrt", x)
+
+
+@quax.register(lax.exp_p, unwrap=DoubleWord)
+def exp_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("exp", x)
+
+
+@quax.register(lax.expm1_p, unwrap=DoubleWord)
+def expm1_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("expm1", x)
+
+
+@quax.register(lax.log_p, unwrap=DoubleWord)
+def log_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("log", x)
+
+
+@quax.register(lax.log1p_p, unwrap=DoubleWord)
+def log1p_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("log1p", x)
+
+
+@quax.register(lax.sin_p, unwrap=DoubleWord)
+def sin_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("sin", x)
+
+
+@quax.register(lax.cos_p, unwrap=DoubleWord)
+def cos_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("cos", x)
+
+
+@quax.register(lax.floor_p, unwrap=DoubleWord)
+def floor_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("floor", x)
+
 
 _log2_p: Any = getattr(lax, "log2_p", None)  # a primitive of its own from JAX 0.12
 if _log2_p is not None:
-    quax.register(_log2_p, unwrap=DoubleWord)(
-        lambda x, **_: prims.elementwise("log2", x)
-    )
 
-quax.register(lax.ceil_p, unwrap=DoubleWord)(
-    lambda x, **_: prims.neg(prims.elementwise("floor", prims.neg(x)))
-)
-quax.register(lax.clamp_p, unwrap=DoubleWord)(
-    lambda lo, x, hi, **_: prims.elementwise("min", prims.elementwise("max", x, lo), hi)
-)
+    @quax.register(_log2_p, unwrap=DoubleWord)
+    def log2_dw(x: DW, /, **_: Any) -> DW:
+        return prims.elementwise("log2", x)
+
+
+@quax.register(lax.ceil_p, unwrap=DoubleWord)
+def ceil_dw(x: DW, /, **_: Any) -> DW:
+    return prims.neg(prims.elementwise("floor", prims.neg(x)))
+
+
+@quax.register(lax.clamp_p, unwrap=DoubleWord)
+def clamp_dw(lo: DW, x: DW, hi: DW, /, **_: Any) -> DW:
+    return prims.elementwise("min", prims.elementwise("max", x, lo), hi)
+
 
 if hasattr(lax, "square_p"):
-    quax.register(lax.square_p, unwrap=DoubleWord)(lambda x, **_: prims.mul(x, x))
+
+    @quax.register(lax.square_p, unwrap=DoubleWord)
+    def square_dw(x: DW, /, **_: Any) -> DW:
+        return prims.mul(x, x)
 
 
 @quax.register(lax.integer_pow_p, unwrap=DoubleWord)
@@ -185,7 +267,7 @@ def integer_pow_dw(x: DW, /, *, y: int, **_: Any) -> DW:
 
 
 @quax.register(lax.is_finite_p)
-def _(x: DoubleWord, /) -> Array:
+def is_finite_dw(x: DoubleWord, /) -> Array:
     return jnp.isfinite(x.hi)
 
 
@@ -249,26 +331,47 @@ def dot_general_array_dw(
 # Rearrangements: one generic hijax primitive
 
 
-def _linear_unary(prim: Primitive) -> None:
-    quax.register(prim, unwrap=DoubleWord)(
-        lambda x, **params: prims.linear(prim, x, **params)
-    )
+def _linear(prim: Primitive, x: DW, params: dict[str, Any]) -> DW:
+    return prims.linear(prim, x, **params)
 
 
-for _prim in (
-    lax.broadcast_in_dim_p,
-    lax.reshape_p,
-    lax.transpose_p,
-    lax.squeeze_p,
-    lax.slice_p,
-    lax.rev_p,
-    lax.copy_p,
-):
-    _linear_unary(_prim)
+@quax.register(lax.broadcast_in_dim_p, unwrap=DoubleWord)
+def broadcast_in_dim_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.broadcast_in_dim_p, x, params)
+
+
+@quax.register(lax.reshape_p, unwrap=DoubleWord)
+def reshape_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.reshape_p, x, params)
+
+
+@quax.register(lax.transpose_p, unwrap=DoubleWord)
+def transpose_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.transpose_p, x, params)
+
+
+@quax.register(lax.squeeze_p, unwrap=DoubleWord)
+def squeeze_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.squeeze_p, x, params)
+
+
+@quax.register(lax.slice_p, unwrap=DoubleWord)
+def slice_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.slice_p, x, params)
+
+
+@quax.register(lax.rev_p, unwrap=DoubleWord)
+def rev_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.rev_p, x, params)
+
+
+@quax.register(lax.copy_p, unwrap=DoubleWord)
+def copy_dw(x: DW, /, **params: Any) -> DW:
+    return _linear(lax.copy_p, x, params)
 
 
 @quax.register(lax.select_n_p)
-def _(which: ArrayLike, /, *cases: Operand) -> DoubleWord | Array:
+def select_n_dw(which: ArrayLike, /, *cases: Operand) -> DoubleWord | Array:
     if not any(isinstance(c, DoubleWord) for c in cases):  # plum matches all-array
         return lax.select_n_p.bind(which, *cases)
     leaves = _lift_all(*cases)
@@ -278,7 +381,7 @@ def _(which: ArrayLike, /, *cases: Operand) -> DoubleWord | Array:
 
 
 @quax.register(lax.concatenate_p)
-def _(*xs: Operand, dimension: int) -> DoubleWord | Array:
+def concatenate_dw(*xs: Operand, dimension: int) -> DoubleWord | Array:
     if not any(isinstance(x, DoubleWord) for x in xs):
         return lax.concatenate_p.bind(*xs, dimension=dimension)
     dtype = _dtype_of(*xs)
@@ -289,7 +392,7 @@ def _(*xs: Operand, dimension: int) -> DoubleWord | Array:
 if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
 
     @quax.register(lax.stack_p)
-    def _stack_rule(*xs: Operand, axis: int) -> DoubleWord | Array:
+    def stack_dw(*xs: Operand, axis: int) -> DoubleWord | Array:
         if not any(isinstance(x, DoubleWord) for x in xs):
             return lax.stack_p.bind(*xs, axis=axis)
         dtype = _dtype_of(*xs)
@@ -298,7 +401,9 @@ if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
 
 
 @quax.register(lax.pad_p)
-def _(x: DoubleWord, padding_value: Operand, /, *, padding_config: Any) -> DoubleWord:
+def pad_dw(
+    x: DoubleWord, padding_value: Operand, /, *, padding_config: Any
+) -> DoubleWord:
     pv = _lift(padding_value, x.component_dtype)
     config = tuple(tuple(int(i) for i in c) for c in padding_config)
     return DoubleWord(prims.linear(lax.pad_p, x.leaf, pv, padding_config=config))
@@ -307,7 +412,7 @@ def _(x: DoubleWord, padding_value: Operand, /, *, padding_config: Any) -> Doubl
 if hasattr(lax, "stop_gradient_p"):  # a primitive of its own in newer JAX
 
     @quax.register(lax.stop_gradient_p)
-    def _stop_gradient_rule(x: DoubleWord, /) -> DoubleWord:
+    def stop_gradient_dw(x: DoubleWord, /) -> DoubleWord:
         # Through the components, so no cotangent reaches either word.
         hi, lo = prims.unpack(x.leaf)
         return DoubleWord(
@@ -344,7 +449,9 @@ def dynamic_update_slice_dw(
 
 
 @quax.register(lax.convert_element_type_p)
-def _(x: DoubleWord, /, *, new_dtype: Any, **params: Any) -> DoubleWord | Array:
+def convert_element_type_dw(
+    x: DoubleWord, /, *, new_dtype: Any, **params: Any
+) -> DoubleWord | Array:
     hi, lo = prims.unpack(x.leaf)
     if jnp.dtype(new_dtype) == x.dtype:
         return x  # `jnp` inserts no-op casts freely; stay a DoubleWord.
