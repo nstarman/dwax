@@ -8,7 +8,7 @@ It is built on `quax`, so existing JAX code runs on it unchanged:
 
 >>> import jax, jax.numpy as jnp, numpy as np, quax
 >>> import dwax
->>> x = dwax.DoubleWord.from_numpy(np.array([1.0, 2.0, 3.0]) / 3)
+>>> x = dwax.dw32(np.array([1.0, 2.0, 3.0]) / 3)  # float64 -> two float32s
 >>> y = jax.jit(quax.quaxify(lambda x: jnp.sum(x * x)))(x)
 >>> bool(abs(y.to_numpy() - 14 / 9) < 1e-13)
 True
@@ -18,6 +18,8 @@ True
 __all__ = (
     "DoubleInt",
     "DoubleWord",
+    "dw32",
+    "dw64",
     "MAPPED",
     "KernelMode",
     "eft",
@@ -34,6 +36,7 @@ from ._src import (
     int_rules as _int_rules,  # noqa: F401  # registers the rules
     rules as _rules,  # noqa: F401  # registers the quax rules
 )
+from ._src.constructors import dw32, dw64  # also registers the `from_` methods
 from ._src.core import DoubleWord
 from ._src.dint import DoubleInt
 from ._src.hitype import DWSpec as _DWSpec

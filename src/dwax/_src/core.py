@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
+from plum import dispatch
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
@@ -101,6 +102,42 @@ class DoubleWord(HiValue):
 
     # ------------------------------------------------------------------
     # Construction
+
+    @classmethod
+    @dispatch.abstract
+    def from_(cls, *args: Any, **kwargs: Any) -> "DoubleWord":
+        """Build a `DoubleWord` from anything that can be one.
+
+        Multiple dispatch (`plum`) on the arguments picks the conversion;
+        see ``DoubleWord.from_.methods`` for the full list. The rules are
+        registered in ``dwax._src.constructors``.
+
+        - ``from_(x, *, dtype=jnp.float32)``: split a plain value into ``hi +
+          lo`` of component `dtype`. A wider float (a float64 array into
+          float32 words) keeps the bits ``hi`` cannot hold in ``lo``. Host
+          values (NumPy arrays, Python numbers, lists) are split in NumPy, as
+          `from_numpy` does; JAX arrays are split on device, so this also
+          works under `jax.jit`.
+        - ``from_(hi, lo)``: two components, normalised as `from_parts` does.
+        - ``from_(x: DoubleWord, *, dtype=None)``: the same value, with its
+          components widened or rounded to `dtype` if given.
+        - ``from_(x: DoubleInt, *, dtype=jnp.float32)``: an exact integer to
+          double-word accuracy.
+
+        Examples
+        --------
+        >>> import jax, jax.numpy as jnp, numpy as np
+        >>> from dwax import DoubleWord
+        >>> x = DoubleWord.from_(np.array([0.1, 0.2]))  # float64 -> float32 words
+        >>> x.component_dtype
+        dtype('float32')
+        >>> bool(np.all(np.abs(x.to_numpy() - [0.1, 0.2]) < 1e-15))
+        True
+        >>> DoubleWord.from_(x, dtype=jnp.float16).component_dtype
+        dtype('float16')
+
+        """
+        raise NotImplementedError  # pragma: no cover
 
     @classmethod
     def from_parts(cls, hi: ArrayLike, lo: ArrayLike) -> "DoubleWord":

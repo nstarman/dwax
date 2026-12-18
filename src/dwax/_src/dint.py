@@ -10,6 +10,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
+from plum import dispatch
 from quax import ArrayValue
 
 from . import intops
@@ -143,6 +144,35 @@ class DoubleInt(ArrayValue):
 
     # ------------------------------------------------------------------
     # Construction
+
+    @classmethod
+    @dispatch.abstract
+    def from_(cls, *args: Any, **kwargs: Any) -> "DoubleInt":
+        """Build a `DoubleInt` from anything that can be one.
+
+        Multiple dispatch (`plum`) on the arguments picks the conversion;
+        see ``DoubleInt.from_.methods`` for the full list. The rules are
+        registered in ``dwax._src.constructors``.
+
+        - ``from_(x, *, dtype=jnp.int32)``: split an integer value into words
+          of `dtype`. Host values (NumPy arrays, Python ints, lists) go through
+          `from_numpy`, JAX arrays through `from_int`.
+        - ``from_(hi, lo)``: the two words, as the constructor takes them.
+        - ``from_(x: DoubleInt, *, dtype=None)``: the same value.
+        - ``from_(x: DoubleWord, *, dtype=None, rounding="trunc")``: round a
+          float exactly, as `from_doubleword` does.
+
+        Examples
+        --------
+        >>> import numpy as np
+        >>> from dwax import DoubleInt
+        >>> DoubleInt.from_(np.array([2**40, -3])).to_numpy()
+        array([1099511627776,            -3])
+        >>> int(DoubleInt.from_(1, 2).to_numpy())
+        4294967298
+
+        """
+        raise NotImplementedError  # pragma: no cover
 
     @classmethod
     def from_int(cls, x: ArrayLike, dtype: Any = jnp.int32) -> "DoubleInt":

@@ -10,6 +10,10 @@
 
 ::: dwax.DoubleInt
 
+::: dwax.dw32
+
+::: dwax.dw64
+
 ::: dwax.MAPPED
 
 ---

@@ -10,10 +10,10 @@ import jax.numpy as jnp
 import numpy as np
 import quax
 
-from dwax import DoubleWord
+import dwax
 
-# Split float64 host data into float32 (hi, lo) pairs.
-x = DoubleWord.from_numpy(np.linspace(0.5, 2.0, 1000))
+# Split float64 data into float32 (hi, lo) pairs.
+x = dwax.dw32(np.linspace(0.5, 2.0, 1000))
 
 
 @jax.jit
