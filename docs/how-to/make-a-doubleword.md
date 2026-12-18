@@ -53,25 +53,26 @@ with jax.enable_x64(True):
 | `DoubleInt.from_(dw, rounding=...)` | a `DoubleWord` rounded exactly to an integer                                                 |
 
 `DoubleWord.from_.methods` lists the registered methods. To accept a type of
-your own, register a method:
+your own, register a method. Here, an exact `Fraction` is rounded straight to
+two words:
 
 ```python
+from fractions import Fraction
 from typing import Any
 
 from dwax import DoubleWord
 
 
-class Decimalish:
-    def __init__(self, value: float) -> None:
-        self.value = value
-
-
 @DoubleWord.from_.dispatch
-def from_decimalish(
-    cls: type[DoubleWord], x: Decimalish, /, *, dtype: Any = jnp.float32
+def from_fraction(
+    cls: type[DoubleWord], x: Fraction, /, *, dtype: Any = jnp.float32
 ) -> DoubleWord:
-    return cls.from_(np.float64(x.value), dtype=dtype)
+    hi = np.asarray(float(x), dtype)
+    lo = np.asarray(float(x - Fraction(float(hi))), dtype)
+    return cls.from_parts(hi, lo)
 
 
-print(DoubleWord.from_(Decimalish(0.1)).component_dtype)  # float32
+x = DoubleWord.from_(Fraction(1, 3))
+print(x.component_dtype)  # float32
+print(abs(x.to_numpy() - 1 / 3) < 1e-15)  # True
 ```
