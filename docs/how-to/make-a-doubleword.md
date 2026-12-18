@@ -1,32 +1,31 @@
 # How to make a `DoubleWord` from your data
 
 `DoubleWord.from_` takes whatever you have and dispatches (with `plum`) on its
-type. For the most common case, float64 data into float32 pairs, use the
-shorthand `dwax.dw32`.
+type.
 
-## From float64 data: `dwax.dw32`
+## From float64 data
 
 ```python
 import jax
 import jax.numpy as jnp
 import numpy as np
 
-import dwax
+from dwax import DoubleWord
 
-x = dwax.dw32(np.array([0.1, 1 / 3]))  # two float32s per number
+x = DoubleWord.from_(np.array([0.1, 1 / 3]))  # two float32s per number
 print(x.component_dtype)  # float32
 print(np.abs(x.to_numpy() - [0.1, 1 / 3]).max() < 1e-15)  # True
 ```
 
-`dwax.dw32(v)` is `DoubleWord.from_(v, dtype=jnp.float32)`: `hi` is `v` rounded
-to float32, and `lo` holds most of what that rounding dropped (about 48 of
-float64's 53 bits survive). `dwax.dw64` does the same with float64 components,
-and needs `jax_enable_x64`.
+The default component dtype is float32: `hi` is the value rounded to float32,
+and `lo` holds most of what that rounding dropped (about 48 of float64's 53 bits
+survive). Pass `dtype=jnp.float64` for double-double, which needs
+`jax_enable_x64`.
 
 ## Inside `jax.jit`
 
-`DoubleWord.from_numpy` works only on host values. `DoubleWord.from_` and
-`dwax.dw32` also split a JAX float64 array on device, so they work on tracers:
+`DoubleWord.from_numpy` works only on host values. `DoubleWord.from_` also
+splits a JAX float64 array on device, so it works on tracers:
 
 ```python
 with jax.enable_x64(True):
@@ -34,7 +33,7 @@ with jax.enable_x64(True):
 
     @jax.jit
     def make(data):
-        return dwax.dw32(data)
+        return DoubleWord.from_(data)
 
     x = make(data)
     print(x.component_dtype)  # float32

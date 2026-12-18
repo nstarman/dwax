@@ -8,9 +8,9 @@ parameter annotated ``cls: type[DoubleWord]``, under a name of its own, as the
 quax rules have.
 """
 
-__all__ = ("dw32", "dw64")
+__all__: tuple[str, ...] = ()
 
-from typing import Any, cast
+from typing import Any
 
 import jax
 import jax.numpy as jnp
@@ -177,40 +177,3 @@ def from_doubleword_di(
 ) -> DoubleInt:
     """Round a `DoubleWord` to an integer exactly (see `from_doubleword`)."""
     return cls.from_doubleword(x, dtype, rounding=rounding)
-
-
-# ---------------------------------------------------------------------------
-# Shorthands
-
-
-def dw32(x: Any, /) -> DoubleWord:
-    """Make a `DoubleWord` with float32 components ("double-float32").
-
-    Shorthand for ``DoubleWord.from_(x, dtype=jnp.float32)``: a float64 value
-    is split into two float32s that together keep about 48 of its 53 bits.
-
-    Examples
-    --------
-    >>> import numpy as np
-    >>> import dwax
-    >>> x = dwax.dw32(np.array([0.1, 1 / 3]))
-    >>> x.component_dtype
-    dtype('float32')
-    >>> bool(np.all(np.abs(x.to_numpy() - [0.1, 1 / 3]) < 1e-15))
-    True
-
-    """
-    return cast("DoubleWord", DoubleWord.from_(x, dtype=jnp.float32))
-
-
-def dw64(x: Any, /) -> DoubleWord:
-    """Make a `DoubleWord` with float64 components ("double-double").
-
-    Shorthand for ``DoubleWord.from_(x, dtype=jnp.float64)``; needs
-    ``jax_enable_x64``. A float64 value fits in ``hi`` alone; an
-    ``np.longdouble`` keeps its extra bits in ``lo``.
-    """
-    if not jax.config.read("jax_enable_x64"):
-        msg = "dw64 needs jax_enable_x64 (JAX would truncate float64 to float32)"
-        raise TypeError(msg)
-    return cast("DoubleWord", DoubleWord.from_(x, dtype=jnp.float64))

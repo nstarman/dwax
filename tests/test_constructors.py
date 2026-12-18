@@ -1,5 +1,5 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""The `from_` constructors and the `dw32` / `dw64` shorthands."""
+"""The `from_` constructors of `DoubleWord` and `DoubleInt`."""
 
 from collections.abc import Iterator
 
@@ -8,7 +8,6 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
-import dwax
 from dwax import DoubleInt, DoubleWord
 
 
@@ -160,37 +159,3 @@ def test_doubleint_from_doubleword():
     np.testing.assert_array_equal(
         DoubleInt.from_(x, rounding="floor").to_numpy(), [2**40, -3]
     )
-
-
-# ---------------------------------------------------------------------------
-# Shorthands
-
-
-def test_dw32():
-    xs = np.array([0.1, 1 / 3])
-    x = dwax.dw32(xs)
-    assert x.component_dtype == jnp.float32
-    for g, w in zip(_parts(x), _parts(DoubleWord.from_numpy(xs))):
-        np.testing.assert_array_equal(g, w)
-
-
-@pytest.mark.usefixtures("x64")
-def test_dw32_under_jit():
-    xs = jnp.array([0.1, 1 / 3])
-    x = jax.jit(dwax.dw32)(xs)
-    assert x.component_dtype == jnp.float32
-    assert np.max(np.abs(x.to_numpy() - np.asarray(xs))) < 1e-15
-
-
-@pytest.mark.usefixtures("x64")
-def test_dw64():
-    x = dwax.dw64(np.array([0.1]))
-    assert x.component_dtype == jnp.float64
-    assert x.to_numpy()[0] == np.longdouble(0.1)
-
-
-def test_dw64_needs_x64():
-    if jax.config.jax_enable_x64:
-        pytest.skip("x64 is on")
-    with pytest.raises(TypeError, match="jax_enable_x64"):
-        dwax.dw64(0.1)
