@@ -32,8 +32,10 @@ def set_kernel_mode(mode: KernelMode, /) -> None:
     - ``"pallas"``: always Pallas; on CPU through Pallas's interpreter (slow,
       for testing).
 
-    The choice is made when a function is traced, so re-trace (or call a new
-    `jax.jit`) after changing it.
+    The choice is made when a function is traced, and JAX caches traces by
+    the Python function: one traced in another mode keeps that mode, even
+    under a new `jax.jit` or `quax.quaxify`. After changing the mode, call
+    `jax.clear_caches()` or define the function again.
     """
     global _mode  # noqa: PLW0603  # pylint: disable=global-statement
     if mode not in ("auto", "reference", "pallas"):

@@ -105,12 +105,14 @@ nav:
   - Tutorials:
       - Overview: "tutorials/index.md"
       - "tutorials/float64-accuracy-from-float32.md"
+      - "tutorials/int64-timestamps-without-x64.md"
   - How-to guides:
       - Overview: "how-to/index.md"
       - "how-to/keep-constants-exact.md"
       - "how-to/use-float64-components.md"
       - "how-to/use-64-bit-integers-without-x64.md"
       - "how-to/vmap-a-doubleword-function.md"
+      - "how-to/use-pallas-kernels.md"
       - "how-to/check-a-new-backend.md"
   - Reference:
       - Overview: "reference/index.md"
