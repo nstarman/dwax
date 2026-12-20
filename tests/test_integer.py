@@ -679,15 +679,23 @@ def test_from_int_host_values_keep_their_width():
         assert ints(x) == [2**40, -(2**40) + 3]
 
 
-def test_searchsorted():
-    # One word width only: quax caches a scan body by its jaxpr and pytree
-    # structure, not its leaf dtypes, and jnp.searchsorted's jaxpr is the same
-    # for every word width that reports the same dtype (see the sharp bits).
-    comp = "int32"
+def test_searchsorted(comp):
     a = sorted(set(values(comp, n=30)))
     q = values(comp, n=30, seed=4)[:20]
     out = jax.jit(quax.quaxify(jnp.searchsorted))(make(a, comp), make(q, comp))
     assert ints(out) == [bisect.bisect_left(a, v) for v in q]
+
+
+def test_searchsorted_word_widths_sharing_a_dtype():
+    # int16 and int32 words both report int32 with x64 off, so
+    # `jnp.searchsorted` traces one jaxpr for both; quax (>= 0.5.0rc2) keys
+    # its loop-body cache on the leaf types too, so neither reuses the other's.
+    with jax.enable_x64(False):
+        for c in ("int16", "int32"):
+            a = sorted(set(values(c, n=30)))
+            q = values(c, n=30, seed=4)[:20]
+            out = quax.quaxify(jnp.searchsorted)(make(a, c), make(q, c))
+            assert ints(out) == [bisect.bisect_left(a, v) for v in q]
 
 
 def test_scatter_apply_raises():
