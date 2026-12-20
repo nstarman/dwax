@@ -114,14 +114,6 @@ and below its own rank: `in_axes=-1`, or an axis equal to the rank, would map
 the word axis. Where the result no longer ends in an axis of 2, reading it
 raises; otherwise it is wrong silently.
 
-**One word width per reported dtype, inside library loops.** quax (0.5.0rc1)
-caches the quaxified body of a `scan` or `while_loop` by the body's jaxpr and
-the operands' pytree structure, not their leaf dtypes. A library function such
-as `jnp.searchsorted` has one jaxpr per _reported_ dtype, so calling it on int16
-words and then on int32 words (both report int32 with x64 off) reuses the first
-body and fails to compile. Stick to one word width per reported dtype in a
-process. (`DoubleWord`s of float32 and float64 words under x64 share this.)
-
 **Cost.** Addition and comparisons are a handful of word operations;
 multiplication about a dozen. Division and remainder are `2N` (64) sequential
 steps of long division, so they are far slower than a native division, and `//`
