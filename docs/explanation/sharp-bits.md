@@ -186,7 +186,10 @@ warns at import if it sees the flag.
 
 The double-word type is a `jax.experimental.hijax` type, reached through
 `quax.experimental.hijax`. Both are experimental: expect renames between JAX
-releases, and pin JAX if you depend on `dwax`.
+releases, and pin JAX if you depend on `dwax`. `dwax.pair` and `dwax.eft` use
+neither, and `import dwax` still succeeds without them, so code written against
+`dwax.pair` does not share this risk (see
+[Three layers](design.md#three-layers-eft-pair-and-doubleword)).
 
 Known rough edges:
 

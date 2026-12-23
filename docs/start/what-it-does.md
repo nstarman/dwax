@@ -22,6 +22,10 @@ shows up as `dw32` or `dw64`.
 `dwax.DoubleInt` does the same for integers: two int32 words make an int64 that
 works with `jax_enable_x64` off, with exact wrapping arithmetic.
 
+`dwax.pair` is the same float arithmetic without the wrapper: functions such as
+`pair.add` and `pair.exp` on a `Pair` of two plain arrays, for code you write on
+the two words yourself, such as a Pallas kernel body.
+
 ## How it fits together
 
 dwax is built on [quax](https://github.com/nstarman/quax), which runs existing
@@ -29,7 +33,8 @@ JAX code on custom types, and on JAX's experimental
 [hijax](https://docs.jax.dev/en/latest/301/hijax-types.html) types, which give a
 type its own derivative and batching rules. The quax layer is why your code runs
 unchanged; the hijax layer is why gradients come out in double-word precision.
-[Design](../explanation/design.md) says why it takes both.
+[Design](../explanation/design.md) says why it takes both, and why `dwax.pair`
+and the error-free transformations beneath it, `dwax.eft`, need neither.
 
 An operation dwax has no algorithm for raises an error rather than quietly
 rounding to the component dtype.

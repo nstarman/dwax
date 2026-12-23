@@ -12,13 +12,13 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
-import numpy as np
 import quax
 from jax import lax
 from jax.extend.core import Primitive
 from jaxtyping import Array, ArrayLike
 
 from . import intops, prims
+from .convert import split_plain as _split_plain
 from .core import DoubleWord
 from .dint import DoubleInt
 from .hitype import DW
@@ -39,34 +39,6 @@ def _dtype_of(*xs: Operand) -> Any:
     """Return the widest component dtype among the `DoubleWord` operands."""
     dts = [x.component_dtype for x in xs if isinstance(x, DoubleWord)]
     return max(dts, key=lambda d: jnp.finfo(d).nmant)
-
-
-def _split_plain(x: Any, dtype: Any) -> tuple[Any, Any]:
-    """Split a plain value into component-dtype ``(hi, lo)``.
-
-    A wider float keeps its extra bits in ``lo``. Concrete values are split in
-    NumPy, so a kernel only ever sees component-dtype constants.
-    """
-    wide = jnp.issubdtype(jnp.result_type(x), jnp.floating) and (
-        jnp.finfo(jnp.result_type(x)).nmant > jnp.finfo(dtype).nmant
-    )
-    try:
-        arr = np.asarray(x)
-    except jax.errors.TracerArrayConversionError:
-        pass
-    else:
-        nhi = arr.astype(dtype)
-        nlo = (
-            (arr - nhi.astype(arr.dtype)).astype(dtype) if wide else np.zeros_like(nhi)
-        )
-        return jnp.asarray(nhi), jnp.asarray(nlo)
-    hi = x.astype(dtype)
-    if not wide:
-        return hi, jnp.zeros_like(hi)
-    # Barrier on `hi` first: XLA:GPU's excess precision otherwise drops the
-    # `wide -> dtype -> wide` round trip and `lo` comes out as zero.
-    hi = lax.optimization_barrier(hi)
-    return hi, (x - hi.astype(x.dtype)).astype(dtype)
 
 
 def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:

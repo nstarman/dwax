@@ -106,6 +106,7 @@ nav:
       - Overview: "tutorials/index.md"
       - "tutorials/float64-accuracy-from-float32.md"
       - "tutorials/int64-timestamps-without-x64.md"
+      - "tutorials/integrate-an-orbit-with-pairs.md"
   - How-to guides:
       - Overview: "how-to/index.md"
       - "how-to/make-a-doubleword.md"
@@ -114,12 +115,15 @@ nav:
       - "how-to/use-64-bit-integers-without-x64.md"
       - "how-to/vmap-a-doubleword-function.md"
       - "how-to/use-pallas-kernels.md"
+      - "how-to/move-between-doubleword-and-pair.md"
+      - "how-to/build-on-the-error-free-transformations.md"
       - "how-to/check-a-new-backend.md"
   - Reference:
       - Overview: "reference/index.md"
       - "reference/supported.md"
       - "reference/errors.md"
       - "reference/api/dwax.md"
+      - "reference/api/pair.md"
       - "reference/api/eft.md"
   - Explanation:
       - Overview: "explanation/index.md"

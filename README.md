@@ -76,6 +76,12 @@ components, Mosaic on TPU). See
 [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
 relying on it.
 
+`dwax.pair` has the same double-word arithmetic as plain functions on a `Pair`
+of two arrays (`pair.add`, `pair.exp`, `pair.sum`, ...), without quax or hijax:
+for Pallas kernel bodies, hand-written loops, and code that should not depend on
+JAX's experimental APIs. `dwax.eft` has the error-free transformations beneath
+it.
+
 `dwax.DoubleInt` is the integer counterpart: two int32 words as an int64 that
 works with `jax_enable_x64` off, with exact wrapping arithmetic, division,
 bitwise operations and shifts, comparisons, reductions, sorting and indexing.
