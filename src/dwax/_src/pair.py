@@ -112,11 +112,7 @@ def to_numpy(x: Pair) -> np.ndarray:
 
     """
     hi, lo = np.asarray(x.hi), np.asarray(x.lo)
-    wide = (
-        np.float64
-        if np.finfo(hi.dtype).nmant < np.finfo(np.float64).nmant
-        else (np.longdouble)
-    )
+    wide = np.float64 if hi.dtype.itemsize < 8 else np.longdouble
     return hi.astype(wide) + lo.astype(wide)
 
 
