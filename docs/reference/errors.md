@@ -78,6 +78,52 @@ shown in angle brackets, as `<mode>`.
 :   **When.** `astype` on a `DoubleInt` is given a dtype that is neither an
     integer nor a float, such as a complex dtype.
 
+## `dwax.pair`
+
+### `TypeError`
+
+`at least one operand must be a Pair`
+:   **When.** A [`dwax.pair`](api/pair.md) function is called with only plain
+    arrays or numbers, such as `pair.add(1.0, 2.0)`.
+    **Cause.** The component dtype comes from the `Pair` operands, and there
+    are none.
+    **Fix.** Make one operand a `Pair`, for example with `pair.from_float`.
+
+`Pair operands must share a component dtype, got <dtypes>`
+:   **When.** A `dwax.pair` function is given `Pair`s with different component
+    dtypes, such as one of float32 and one of float64.
+    **Fix.** Convert one of them first, for example
+    `pair.from_float(pair.to_numpy(p), jnp.float32)`.
+
+`component dtype must be a float dtype, got <dtype>`
+:   **When.** `pair.from_float` is given a `dtype` that is not a float dtype.
+
+`n must be a Python int, got <type>`
+:   **When.** `pair.integer_pow` is given an exponent that is not a Python
+    `int`, such as a NumPy integer or an array.
+
+### `ValueError`
+
+`matmul operands must have at least one dimension`
+:   **When.** `pair.matmul` is given a 0-d operand.
+
+`matmul batch shapes must match, got <shape> and <shape>`
+:   **When.** `pair.matmul` is given operands of more than two dimensions whose
+    leading (batch) dimensions differ.
+    **Fix.** Broadcast them to one batch shape first, or use
+    `pair.dot_general`.
+
+## Without quax or hijax
+
+`ImportError: dwax.<name> needs quax and jax.experimental.hijax, which failed to import (<error>). Use dwax.pair instead.`
+:   **When.** `dwax.DoubleWord`, `dwax.DoubleInt` or `dwax.MAPPED` is used after
+    importing quax or `jax.experimental.hijax` failed, for example with a JAX
+    release that changed hijax.
+    **Cause.** These types are built on quax and hijax. `dwax.pair` and
+    `dwax.eft` are not, and still work.
+    **Fix.** Install a JAX and quax pair that dwax supports
+    ([versions](../index.md#installation)), or use `dwax.pair`.
+
 ## Warnings
 
 `RuntimeWarning: XLA_FLAGS enables xla_cpu_enable_fast_math, which lets XLA reassociate floating-point arithmetic. …`
@@ -87,6 +133,13 @@ shown in angle brackets, as `<mode>`.
     results are no better than the component dtype.
     **Fix.** Remove the flag. See
     [Sharp bits](../explanation/sharp-bits.md#fast-math-breaks-everything).
+
+`ImportWarning: dwax.DoubleWord is unavailable: importing its quax/hijax layer failed (<error>). dwax.pair and dwax.eft still work.`
+:   **When.** On import, when quax or `jax.experimental.hijax` cannot be
+    imported. Python hides `ImportWarning` by default; it shows with
+    `python -W default`.
+    **Fix.** As for the `ImportError` under
+    [Without quax or hijax](#without-quax-or-hijax).
 
 ## Errors from JAX
 

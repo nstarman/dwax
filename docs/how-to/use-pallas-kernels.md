@@ -104,6 +104,39 @@ print(np.max(np.abs(y.to_numpy() - (np.exp(xn) * xn - 1))))  # 1.465494392505206
 
 The error is about `1e-14`, where float32 alone would give about `1e-7`.
 
+### Without quax inside the kernel
+
+If you would rather keep quax out of the kernel, or you already pass `(hi, lo)`
+around as plain arrays, write the function with
+[`dwax.pair`](../reference/api/pair.md) instead. Each `jnp` call becomes a
+`dwax.pair` function on a `Pair`, and the kernel wraps the refs in a `Pair`
+rather than a `DoubleWord`:
+
+```python
+from dwax import pair
+
+
+def f_pair(x):
+    return pair.sub(pair.mul(pair.exp(x), x), 1.0)
+
+
+def pair_kernel(hi_ref, lo_ref, out_hi_ref, out_lo_ref):
+    y = f_pair(pair.Pair(hi_ref[...], lo_ref[...]))
+    out_hi_ref[...] = y.hi
+    out_lo_ref[...] = y.lo
+
+
+xp = pair.Pair(x.hi, x.lo)
+hi, lo = pl.pallas_call(pair_kernel, out_shape=out_shape, interpret=True)(xp.hi, xp.lo)
+yp = pair.Pair(hi, lo)
+print(
+    np.max(np.abs(pair.to_numpy(yp) - (np.exp(xn) * xn - 1)))
+)  # 1.4654943925052066e-14
+```
+
+The functions are the same algorithms as the `DoubleWord` ones, so the result
+matches the `quax.quaxify` kernel above.
+
 A few things to know when writing the kernel:
 
 - Keep the block shape one the backend accepts. Mosaic TPU wants the last two
@@ -112,8 +145,9 @@ A few things to know when writing the kernel:
   [Supported operations](../reference/supported.md), as far as the Pallas
   backend has lowerings for the primitives they use.
 - dwax lowers its own `lax.optimization_barrier` and fusion fence as an identity
-  in Triton and Mosaic TPU kernels, so they cost nothing there. This applies to
-  every kernel in the process once dwax is imported.
+  in Triton and Mosaic TPU kernels, so they cost nothing there. `dwax.pair`
+  functions use the same two guards. This applies to every kernel in the process
+  once dwax is imported.
 
 ## Check the kernels on your hardware
 

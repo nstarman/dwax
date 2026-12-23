@@ -1,7 +1,8 @@
 # Supported operations
 
-What runs on a `DoubleWord` and on a `DoubleInt` under `quax.quaxify`, and what
-raises. An operation not listed here raises rather than rounding to the
+What runs on a `DoubleWord` and on a `DoubleInt` under `quax.quaxify`, what
+raises, and the [`dwax.pair`](#dwaxpair) function for each `DoubleWord`
+operation. An operation not listed here raises rather than rounding to the
 component dtype; [Errors and warnings](errors.md) has the message.
 
 ## `DoubleWord`
@@ -50,6 +51,34 @@ but only at the precision of the constant they use; see
 Inside `quaxify`, ordinary `in_axes` work. Outside it, each `DoubleWord`
 argument and output needs `dwax.MAPPED`; see
 [How to `vmap` a function of `DoubleWord`s](../how-to/vmap-a-doubleword-function.md).
+
+## `dwax.pair`
+
+The [`dwax.pair`](api/pair.md) functions run the same algorithms as the
+`DoubleWord` operations above, with the same accuracy. Each takes `Pair`s, and
+the binary ones also take plain arrays and Python numbers as one operand.
+
+| `DoubleWord` operation                   | `dwax.pair` function                   |
+| ---------------------------------------- | -------------------------------------- |
+| `+`, `-`, `*`, `/`, unary `-`            | `add`, `sub`, `mul`, `div`, `neg`      |
+| `sqrt`, `square`, `x ** n` (integer `n`) | `sqrt`, `square`, `integer_pow`        |
+| `abs`, `sign`, `maximum`, `minimum`      | `abs`, `sign`, `maximum`, `minimum`    |
+| `exp`, `expm1`, `log`, `log1p`, `log2`   | `exp`, `expm1`, `log`, `log1p`, `log2` |
+| `sin`, `cos`, `floor`, `ceil`            | `sin`, `cos`, `floor`, `ceil`          |
+| `<`, `<=`, `>`, `>=`, `==`, `!=`         | `lt`, `le`, `gt`, `ge`, `eq`, `ne`     |
+| `jnp.where`                              | `where`                                |
+| `jnp.sum`                                | `sum`                                  |
+| `@`, `jnp.matmul`, `lax.dot_general`     | `matmul`, `dot_general`                |
+| `DoubleWord.from_numpy`, `.to_numpy()`   | `from_float`, `to_numpy`               |
+
+Structural operations (reshape, slicing, `concatenate`, ...) have no `dwax.pair`
+function: apply the `jax.numpy` one to `hi` and to `lo`. `pair.log2` holds
+`1 / ln 2` to double-word precision on every JAX version. `clip`, `mean` and
+`var` have no function of their own; build them from `maximum`, `minimum`, `sum`
+and `div`.
+
+Under `jax.grad`, `dwax.pair` code is differentiated as two independent floats,
+so gradients are only as accurate as the component dtype.
 
 ## `DoubleInt`
 

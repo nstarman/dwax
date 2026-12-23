@@ -10,7 +10,12 @@ accurate to ``2**(1 - 2p)`` relative, and immune to FMA contraction.
 They work for any IEEE binary float dtype (bfloat16, float16, float32,
 float64). They are exact only under round-to-nearest arithmetic with no
 reassociation and no fused multiply-add contraction. See
-[the sharp bits](../sharp-bits.md) for how `dwax` keeps XLA from contracting.
+[the sharp bits](../../explanation/sharp-bits.md) for how `dwax` keeps XLA from
+contracting.
+
+A ``(r, e)`` from `two_sum` or `two_prod` is a normalised double-word value:
+``dwax.pair.Pair(r, e)`` takes it into the double-word arithmetic of
+`dwax.pair`, which is built on these functions.
 """
 
 __all__ = (

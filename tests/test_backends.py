@@ -62,7 +62,7 @@ def test_probe_two_prod_under_jit(square):
 def test_probe_traced_float64_split():
     # XLA:GPU's excess precision gave lo = 0 here (3e-8) without a barrier.
     # XLA:CPU keeps the round trip anyway, so this only bites on a GPU.
-    from dwax._src.rules import _split_plain  # noqa: PLC0415
+    from dwax._src.convert import split_plain as _split_plain  # noqa: PLC0415
 
     jax.config.update("jax_enable_x64", True)
     try:

@@ -78,6 +78,57 @@ Each primitive's result passes a fusion fence, so XLA compiles one fusion per
 double-word operation instead of recomputing wide double-word graphs in every
 consumer (see [the sharp bits](sharp-bits.md)).
 
+## Three layers: eft, pair and DoubleWord
+
+The double-word arithmetic is written once, as plain functions of two arrays,
+and reached through three public layers. Each one exists because some reader
+needs to stop at that level.
+
+**`dwax.eft`** is the bottom: TwoSum, TwoProduct and the splits, each turning
+one floating-point operation into its rounded result and the exact error.
+Nothing above it is possible without it, and it is all that an author of a new
+double-word algorithm, or a hand-fused kernel, needs from dwax.
+
+**`dwax.pair`** is double-word arithmetic on a `Pair`, a named tuple of two
+plain arrays. Its functions are the ones the hijax primitives run inside, behind
+the same two guards (a barrier on the operands, a fusion fence on the result),
+so a `dwax.pair` function and the matching `DoubleWord` operation give the same
+bits. It needs nothing but `jax.numpy`.
+
+**`DoubleWord`** wraps those functions in the hijax type and the quax rules
+described above, so that existing `jax.numpy` code runs on it and gradients come
+back in double words.
+
+Why keep the middle layer public, when `DoubleWord` can do everything it can?
+Three reasons, in order of weight.
+
+The first is that `DoubleWord` rests on `jax.experimental.hijax`, which is
+experimental and changes between JAX releases (see
+[the sharp bits](sharp-bits.md#built-on-experimental-jax)). A JAX release that
+reworks hijax could break every `DoubleWord` until dwax catches up. `dwax.pair`
+does not import hijax or quax at all, and `import dwax` still succeeds when they
+fail to import, so code written against `dwax.pair` keeps running through such a
+release. It is a hedge on the one dependency dwax cannot control.
+
+The second is that some code is naturally written on the two words: a Pallas
+kernel body, which receives `hi` and `lo` as separate refs, or a loop that
+carries them by hand. Such code gains nothing from a hijax type, and with
+`dwax.pair` it does not need quax in the kernel or the loop at all. A `Pair` is
+an ordinary pytree: `jit`, `vmap`, `scan` and Pallas see two arrays and nothing
+else.
+
+The third is that a smaller surface is easier to check. A new backend can be
+tested against `dwax.pair` without the hijax and quax machinery in the way, and
+any difference found there is a difference in the arithmetic.
+
+What the middle layer gives up is what the top layer was built for. Existing
+`jax.numpy` code does not run on a `Pair`; it has to be rewritten as `dwax.pair`
+calls. And `jax.grad` through `dwax.pair` code sees two independent floats: it
+differentiates the error-free transformations themselves, so the gradient is
+only as accurate as the component dtype (the quax-alone column of the table
+above). If gradients matter, `DoubleWord` is the right layer; if they do not,
+and the code is yours to write, `dwax.pair` is the lighter one.
+
 ## Integers
 
 `DoubleInt` is the integer counterpart: the two's-complement integer

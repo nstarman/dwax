@@ -41,7 +41,21 @@ from .eft import fast_two_sum, two_prod, two_sum
 
 
 class Pair(NamedTuple):
-    """A double-word value as two plain arrays (a pytree, for loop carries)."""
+    """A double-word value: two plain arrays of one float dtype and shape.
+
+    The value is ``hi + lo``, kept normalised (``hi == fl(hi + lo)``). A
+    named tuple, so a JAX pytree: it passes through `jax.jit`, `jax.vmap` and
+    loop carries as is.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.pair import Pair
+    >>> p = Pair(jnp.float32(1.0), jnp.float32(2.0**-30))
+    >>> p.hi, p.lo
+    (Array(1., dtype=float32), Array(9.313226e-10, dtype=float32))
+
+    """
 
     hi: jax.Array
     lo: jax.Array
