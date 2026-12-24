@@ -1,7 +1,10 @@
 # Copyright (c) 2026, Nathaniel Starkman.
+from decimal import Decimal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
+import pytest
 import quax
 
 from dwax import DoubleWord
@@ -112,3 +115,133 @@ def test_grad_through_split_and_unstack(dtype):
     for g in (inside, outside):
         assert isinstance(g, DoubleWord)
         assert max_rel_err(g, ref) < TOL[dtype]
+
+
+# ---------------------------------------------------------------------------
+# Indexing with arrays: gather, scatter, scatter-add
+
+
+def test_gather_is_exact(dtype):
+    x = random_dw(np.random.default_rng(15), 24, dtype)
+    d = to_dec(x).reshape(4, 6)
+    i = jnp.asarray([3, 0, 0, -1])
+
+    @jax.jit
+    @quax.quaxify
+    def f(x):
+        x = x.reshape(4, 6)
+        return x[i], x[:, i], x[i, i]
+
+    for out, ref in zip(f(x), (d[i], d[:, i], d[i, i]), strict=True):
+        assert isinstance(out, DoubleWord)
+        assert np.array_equal(to_dec(out), ref)
+
+
+def test_gather_fill(dtype):
+    x = random_dw(np.random.default_rng(16), 5, dtype)
+    i = jnp.asarray([1, 7])
+    out = quax.quaxify(lambda x: x.at[i].get(mode="fill", fill_value=2.5))(x)
+    assert list(to_dec(out)) == [to_dec(x)[1], Decimal("2.5")]
+    nan = quax.quaxify(lambda x: x.at[i].get(mode="fill"))(x)
+    assert np.isnan(float(nan.hi[1]))
+    assert float(nan.lo[1]) == 0
+
+
+def test_scatter_set(dtype):
+    x = random_dw(np.random.default_rng(17), 6, dtype)
+    d = to_dec(x)
+    out = jax.jit(quax.quaxify(lambda x: x.at[jnp.asarray([4, 1])].set(x[:2])))(x)
+    assert list(to_dec(out)) == [d[0], d[1], d[2], d[3], d[0], d[5]]
+    # Repeated indices: both words come from the same update.
+    dup = quax.quaxify(lambda x: jnp.zeros(2).at[jnp.asarray([1, 1, 1])].set(x[:3]))
+    got = to_dec(dup(x))
+    assert got[0] == 0
+    assert got[1] in set(d[:3])
+
+
+@pytest.mark.parametrize("unique", [False, True])
+def test_scatter_add_and_segment_sum(dtype, unique):
+    rng = np.random.default_rng(18)
+    n, k = 1000, 7
+    x = random_dw(rng, n, dtype, lo=-1e4, hi=1e4)
+    seg = rng.integers(0, k, n) if not unique else rng.permutation(n)[:k]
+    d = to_dec(x)
+    if unique:
+        out = jax.jit(quax.quaxify(lambda x: (2 * x).at[seg].add(x[:k])))(x)
+        ref = 2 * d
+        ref[seg] += d[:k]
+    else:
+        out = jax.jit(quax.quaxify(lambda x: jax.ops.segment_sum(x, seg, k)))(x)
+        ref = [sum(d[seg == j]) for j in range(k)]
+    assert isinstance(out, DoubleWord)
+    assert max_rel_err(out, ref) < TOL[dtype] * 10
+
+
+def test_scatter_add_drops_out_of_bounds(dtype):
+    x = random_dw(np.random.default_rng(19), 4, dtype)
+    d = to_dec(x)
+    seg = jnp.asarray([0, 5, 0, 1])
+    out = quax.quaxify(lambda x: jnp.zeros(2).at[seg].add(x, mode="drop"))(x)
+    assert max_rel_err(out, [d[0] + d[2], d[3]]) < TOL[dtype]
+
+
+def test_grad_through_indexing(dtype):
+    x = random_dw(np.random.default_rng(20), 8, dtype)
+    d = to_dec(x)
+    seg = jnp.asarray([0, 1, 1, 2, 2, 2, 0, 1])
+    pick = jnp.asarray([3, 3, 5])
+    w = jnp.arange(1.0, 4.0, dtype=dtype)
+
+    def f(x):
+        return jnp.sum(w * jax.ops.segment_sum(x * x, seg, 3)) + jnp.sum(x[pick] ** 2)
+
+    ref = [2 * v * (int(s) + 1) for v, s in zip(d, seg, strict=True)]
+    ref[3] += 4 * d[3]
+    ref[5] += 2 * d[5]
+    inside = jax.jit(quax.quaxify(jax.grad(f)))(x)
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x).hi))(x)
+    for g in (inside, outside):
+        assert isinstance(g, DoubleWord)
+        assert max_rel_err(g, ref) < TOL[dtype]
+
+
+def test_grad_of_out_of_bounds_index_matches_jax(dtype):
+    # x[i] clamps an out-of-bounds index, and its gradient drops it.
+    i = jnp.asarray([1, 7, -1, 1])
+
+    def f(x):
+        return jnp.sum(x[i] * x[i] * jnp.arange(1.0, 5.0, dtype=dtype))
+
+    a = jnp.arange(4.0, dtype=dtype)
+    want = np.asarray(jax.grad(f)(a))
+    inside = quax.quaxify(jax.grad(f))(DoubleWord(a))
+    outside = jax.grad(lambda x: quax.quaxify(f)(x).hi)(DoubleWord(a))
+    for g in (inside, outside):
+        np.testing.assert_array_equal(np.asarray(g.hi), want)
+
+
+def test_grad_through_dynamic_slice_and_joins(dtype):
+    x = random_dw(np.random.default_rng(22), 6, dtype)
+    i = jnp.asarray(2)
+
+    def f(x):
+        a = jax.lax.dynamic_slice(x, (i,), (3,))
+        b = jnp.concatenate([jnp.roll(x, 1), x[:2]])
+        return jnp.sum(a * a) + x[i] * x[i] + jnp.sum(b * b)
+
+    ref = [k * v for k, v in zip([4, 4, 6, 4, 4, 2], to_dec(x), strict=True)]
+    inside = jax.jit(quax.quaxify(jax.grad(f)))(x)
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x).hi))(x)
+    for g in (inside, outside):
+        assert isinstance(g, DoubleWord)
+        assert max_rel_err(g, ref) < TOL[dtype]
+
+
+def test_vmap_segment_sum(dtype):
+    x = random_dw(np.random.default_rng(21), 12, dtype)
+    d = to_dec(x).reshape(3, 4)
+    seg = jnp.asarray([0, 1, 1, 0])
+    f = jax.vmap(lambda r: jax.ops.segment_sum(r, seg, 2))
+    out = jax.jit(quax.quaxify(lambda x: f(x.reshape(3, 4))))(x)
+    ref = [[r[0] + r[3], r[1] + r[2]] for r in d]
+    assert max_rel_err(out, ref) < TOL[dtype]

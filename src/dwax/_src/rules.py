@@ -574,6 +574,174 @@ def dynamic_update_slice_dw(
     return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *idx))
 
 
+@quax.register(lax.dynamic_update_slice_p)
+def dynamic_update_slice_array_dw(
+    x: ArrayLike, update: DoubleWord, /, *indices: ArrayLike | DoubleInt
+) -> DoubleWord:
+    # Into a plain array, as the transpose of `dynamic_slice` writes into zeros.
+    xd = DoubleWord(_lift(x, update.component_dtype))
+    return dynamic_update_slice_dw(xd, update, *indices)
+
+
+# ---------------------------------------------------------------------------
+# Indexing with arrays: gather and scatter
+
+
+def _fill_mode(params: dict[str, Any]) -> bool:
+    mode = lax.GatherScatterMode.from_any(params.get("mode"))
+    return mode == lax.GatherScatterMode.FILL_OR_DROP
+
+
+@quax.register(lax.gather_p)
+def gather_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, /, *, fill_value: Any, **params: Any
+) -> DoubleWord:
+    # Both words gather with fill 0, so an out-of-bounds lo is 0; then the
+    # fill (NaN by default, as jnp) goes into hi where a window was dropped.
+    idx = _index(indices)
+    out = prims.linear(lax.gather_p, x.leaf, idx, fill_value=0, **params)
+    if not _fill_mode(params):
+        return DoubleWord(out)
+    ty = jax.typeof(x.leaf)
+    inside = lax.gather_p.bind(
+        jnp.ones(ty.shape, jnp.bool_), idx, fill_value=False, **params
+    )
+    fill = jnp.nan if fill_value is None else fill_value
+    return DoubleWord(prims.select(inside, _lift(fill, ty.dtype, inside.shape), out))
+
+
+def _scatter_operands(x: Operand, updates: Operand) -> tuple[DoubleWord, DoubleWord]:
+    dtype = _dtype_of(x, updates)
+    return DoubleWord(_lift(x, dtype)), DoubleWord(_lift(updates, dtype))
+
+
+def _scatter_set(x: Operand, indices: Any, updates: Operand, **params: Any) -> Any:
+    if params.get("update_jaxpr") is not None:  # `.at[].apply(f)`
+        msg = "DoubleWord does not support .at[].apply; gather, apply, then .set"
+        raise NotImplementedError(msg)
+    idx = _index(indices)
+    xd, ud = _scatter_operands(x, updates)
+    if params.get("unique_indices") or ud.size == 0:
+        # Each element is replaced by at most one update: per word, exactly.
+        return DoubleWord(prims.linear(lax.scatter_p, xd.leaf, idx, ud.leaf, **params))
+    # With repeated indices XLA may pick a different winner for each word, so
+    # scatter the updates' positions once and take both words from the winner.
+    pos = jnp.arange(ud.size, dtype=jnp.int32).reshape(ud.shape)
+    won = lax.scatter_p.bind(jnp.full(xd.shape, -1, jnp.int32), idx, pos, **params)
+    take = won >= 0
+    at = jnp.where(take, won, 0)
+
+    @quax.quaxify
+    def pick(x: Any, u: Any) -> Any:
+        return jnp.where(take, u.ravel().at[at].get(mode="clip"), x)
+
+    return pick(xd, ud)
+
+
+@quax.register(lax.scatter_p)
+def scatter_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_set(x, indices, updates, **params)
+
+
+@quax.register(lax.scatter_p)
+def scatter_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_set(x, indices, updates, **params)
+
+
+def _scatter_targets(
+    shape: tuple[int, ...], idx: Any, u_shape: Any, params: Any
+) -> Any:
+    """Flat operand position of each update element, -1 where it is dropped.
+
+    The gather that `jax.lax.scatter_add`'s transpose uses, applied to the
+    positions ``0 .. size - 1`` of the operand.
+    """
+    dn = params["dimension_numbers"]
+    skip = (*dn.inserted_window_dims, *dn.operand_batching_dims)
+    sizes, pos = [], 0
+    for i in range(len(shape)):
+        if i in skip:
+            sizes.append(1)
+        else:
+            sizes.append(u_shape[dn.update_window_dims[pos]])
+            pos += 1
+    gdn = lax.GatherDimensionNumbers(
+        offset_dims=dn.update_window_dims,
+        collapsed_slice_dims=dn.inserted_window_dims,
+        start_index_map=dn.scatter_dims_to_operand_dims,
+        operand_batching_dims=dn.operand_batching_dims,
+        start_indices_batching_dims=dn.scatter_indices_batching_dims,
+    )
+    ids = jnp.arange(math.prod(shape), dtype=jnp.int32).reshape(shape)
+    # A gather clamps every mode but FILL_OR_DROP, while a scatter drops
+    # out-of-bounds updates in every mode but CLIP.
+    clip = lax.GatherScatterMode.CLIP
+    drop = lax.GatherScatterMode.FILL_OR_DROP
+    mode = clip if lax.GatherScatterMode.from_any(params["mode"]) == clip else drop
+    return lax.gather(ids, idx, gdn, tuple(sizes), mode=mode, fill_value=-1)
+
+
+def _scatter_add(x: Operand, indices: Any, updates: Operand, **params: Any) -> Any:
+    idx = _index(indices)
+    xd, ud = _scatter_operands(x, updates)
+    zeros = DoubleWord(
+        _lift(jnp.zeros(xd.shape, xd.component_dtype), xd.component_dtype)
+    )
+    if params.get("unique_indices") or ud.size == 0:
+        # Into zeros, each element receives at most one update, so adding is
+        # replacing, per word and exactly (as a plain scatter: scatter-add's
+        # `update_jaxpr` is typed for the dtype presented, not the words').
+        # Then one double-word add.
+        put = {**params, "update_jaxpr": None, "update_consts": ()}
+        z = prims.linear(lax.scatter_p, zeros.leaf, idx, ud.leaf, **put)
+        return DoubleWord(prims.add(xd.leaf, z))
+    # Repeated indices: sort the updates by target and sum each run of equal
+    # targets with a segmented step-doubling scan (Hillis and Steele, "Data
+    # parallel algorithms", Communications of the ACM 29(12), 1986), so each
+    # sum is a tree of double-word adds, about log2(n) u**2. The last element
+    # of each run holds the run's sum; scatter those, now unique.
+    t = _scatter_targets(xd.shape, idx, ud.shape, params).ravel()
+    order = jnp.argsort(t, stable=True)
+    ts = t[order]
+    m, n = ts.size, xd.size
+    last = jnp.append(ts[1:] != ts[:-1], True) & (ts >= 0)
+    where_to = jnp.where(last, ts, n + jnp.arange(m))  # distinct, out of range: dropped
+
+    @quax.quaxify
+    def segment_sums(x: Any, u: Any) -> Any:
+        s = u.ravel().at[order].get(unique_indices=True)
+        d = 1
+        while d < m:
+            same = jnp.concatenate([jnp.zeros(d, bool), ts[d:] == ts[:-d]])
+            shifted = jnp.pad(s[: m - d], (d, 0))
+            s = s + jnp.where(same, shifted, 0)
+            d *= 2
+        total = (
+            jnp.zeros(n, s.dtype).at[where_to].set(s, mode="drop", unique_indices=True)
+        )
+        return x + total.reshape(x.shape)
+
+    return segment_sums(xd, ud)
+
+
+@quax.register(lax.scatter_add_p)
+def scatter_add_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_add(x, indices, updates, **params)
+
+
+@quax.register(lax.scatter_add_p)
+def scatter_add_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_add(x, indices, updates, **params)
+
+
 # ---------------------------------------------------------------------------
 # Conversions
 
