@@ -44,7 +44,6 @@ requires-python = ">=3.11"
 [project.urls]
 "Bug Tracker" = "https://github.com/nstarman/dwax/issues"
 Changelog     = "https://github.com/nstarman/dwax/releases"
-Discussions   = "https://github.com/nstarman/dwax/discussions"
 Documentation = "https://nstarman.github.io/dwax"
 Homepage      = "https://github.com/nstarman/dwax"
 

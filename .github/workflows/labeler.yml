@@ -10,7 +10,7 @@ name: Auto-label PRs
 # skipped for fork PRs instead of failing; maintainers can label those by hand.
 on:
   pull_request:
-    types: [opened, synchronize, reopened]
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -31,3 +31,35 @@ jobs:
         with:
           repo-token: "${{ secrets.GITHUB_TOKEN }}"
           configuration-path: .github/labeler.yml
+
+      # The path labels above say what a PR touches; this one says what it is.
+      # .github/release.yml sorts the release notes by it.
+      - name: Label from the title's gitmoji
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            // Compare without variation selectors: "⚡" and "⚡️" are the same.
+            const gitmoji = (text) =>
+              text.trim().split(/\s+/)[0].replace(/:$/, "").replace(/\ufe0f/g, "");
+
+            const { owner, repo } = context.repo;
+            const pull = context.payload.pull_request;
+            const labels = await github.paginate(
+              github.rest.issues.listLabelsForRepo,
+              { owner, repo, per_page: 100 },
+            );
+            const label = labels.find(
+              ({ name }) =>
+                /^\p{Extended_Pictographic}/u.test(name) &&
+                gitmoji(name) === gitmoji(pull.title),
+            );
+            if (!label) {
+              core.notice(`No label matches the title "${pull.title}".`);
+              return;
+            }
+            await github.rest.issues.addLabels({
+              owner,
+              repo,
+              issue_number: pull.number,
+              labels: [label.name],
+            });
