@@ -124,6 +124,17 @@ def test_decimal_non_finite(v):
     assert lo == 0
 
 
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.float16, jnp.bfloat16])
+@pytest.mark.parametrize("make", [DoubleWord.from_, DoubleWord.from_numpy])
+def test_host_non_finite_and_out_of_range(make, dtype):
+    x = np.array([np.inf, -np.inf, np.nan, 1e300, -1e300])
+    hi, lo = _parts(make(x, dtype=dtype))
+    # In float64: older NumPy does not see a bfloat16 NaN as one.
+    want = [np.inf, -np.inf, np.nan, np.inf, -np.inf]
+    np.testing.assert_array_equal(hi.astype(np.float64), want)
+    np.testing.assert_array_equal(lo, 0)
+
+
 def test_two_parts_normalise():
     x = DoubleWord.from_(np.float32(1.0), np.float32(1.0))  # not normalised
     hi, lo = _parts(x)
