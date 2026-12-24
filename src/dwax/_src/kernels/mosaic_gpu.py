@@ -62,11 +62,11 @@ def load(ref: Any, layout: Any = None, *, interpret: bool) -> Array:
 
 def store(ref: Any, value: Array, *, interpret: bool) -> None:
     """Write `value` to all of `ref` in global memory."""
-    from jax.experimental.pallas import mosaic_gpu as plgpu  # noqa: PLC0415
-
-    to_global: Any = getattr(plgpu, "store", None)  # not in JAX < 0.12
-    if callable(to_global) and not interpret:
-        to_global(ref, value, optimized=False)
+    # Not a plain import: linters would check `store` against the installed JAX,
+    # and JAX < 0.12 has none.
+    plgpu: Any = importlib.import_module("jax.experimental.pallas.mosaic_gpu")
+    if hasattr(plgpu, "store") and not interpret:
+        plgpu.store(ref, value, optimized=False)
     else:
         ref[...] = value
 
