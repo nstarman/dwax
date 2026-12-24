@@ -66,6 +66,8 @@ _UNARY = {
     "sin": (pair.sin, jnp.sin),
     "cos": (pair.cos, jnp.cos),
     "logistic": (pair.logistic, jax.nn.sigmoid),
+    "erf": (pair.erf, jax.scipy.special.erf),
+    "erfc": (pair.erfc, jax.scipy.special.erfc),
     "floor": (pair.floor, jnp.floor),
     "ceil": (pair.ceil, jnp.ceil),
 }

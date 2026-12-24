@@ -76,6 +76,10 @@
 
 ::: dwax.pair.cos
 
+::: dwax.pair.erf
+
+::: dwax.pair.erfc
+
 ::: dwax.pair.floor
 
 ::: dwax.pair.ceil

@@ -29,8 +29,13 @@ correction steps; `sqrt` is one Newton step from the component-precision root.
 by a further power of two, sum a Taylor series and square back; `log` and
 `log1p` take the component-precision logarithm `x0` and correct it with
 `log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
-by `k pi/2` and sum Taylor series on `|r| <= pi/4`. Their constants are rounded
-to two or three words at trace time; `log` first reduces by the exponent,
+by `k pi/2` and sum Taylor series on `|r| <= pi/4`. `erf` sums its Maclaurin
+series for `|x| < 1/2`; above that, `erfc(|x|) = exp(-x²) erfcx(|x|)`, with `x²`
+carried to about `u³` by TwoProduct so that `exp` loses nothing, and `erfcx`
+from Weideman's rational expansion in `(L - x) / (L + x)`, whose coefficients
+are computed at trace time. `erf` there is `1 - erfc`, and negative `x` uses
+`erfc(-x) = 2 - erfc(x)`, so no branch cancels. Their constants are rounded to
+two or three words at trace time; `log` first reduces by the exponent,
 `log a = e ln 2 + log1p(m - 1)`, and `log2 a = e + log1p(m - 1) / ln 2`, exact
 at powers of two (JAX 0.12 and later bind `log2` as a primitive of its own;
 earlier, `jnp.log2` divides `log` by a rounded `ln 2`). Sums use a balanced tree
@@ -84,3 +89,5 @@ accurate to about `2**-48`, exactly when it fits in 48 bits.
   basic building blocks of double-word arithmetic", ACM TOMS 44(2), 2017.
 - Y. Hida, X. S. Li, D. H. Bailey, "Library for double-double and quad-double
   arithmetic" (the QD library), 2007.
+- J. A. C. Weideman, "Computation of the complex error function", SIAM Journal
+  on Numerical Analysis 31(5), 1497–1518, 1994.

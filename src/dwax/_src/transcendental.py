@@ -13,6 +13,9 @@ generic over the component dtype:
   order.
 - ``sin`` and ``cos``: reduction by ``k pi/2`` (three words), Taylor series on
   ``|r| <= pi/4``, and the quadrant from ``k mod 4``.
+- ``erf`` and ``erfc``: the Maclaurin series of ``erf`` for ``|x| < 1/2``
+  and, above, ``erfc(x) = exp(-x**2) erfcx(x)`` with ``erfcx`` from
+  Weideman's rational expansion (see `erfc`).
 
 ``log`` reduces by the exponent, ``log a = e ln2 + log1p(m - 1)`` with
 ``m`` in ``[sqrt(1/2), sqrt(2))``.
@@ -25,6 +28,9 @@ component value for ``|x|`` beyond ``2**(p-2)``.
 
 __all__ = (
     "cos",
+    "erf",
+    "erf_deriv",
+    "erfc",
     "exp",
     "expm1",
     "floor",
@@ -37,6 +43,7 @@ __all__ = (
 )
 
 import functools
+import math
 from decimal import Decimal, localcontext
 from typing import Any
 
@@ -381,6 +388,193 @@ def sin(a: Pair) -> Pair:
 def cos(a: Pair) -> Pair:
     """``cos(a)``. Plain component precision for ``|a| >= 2**(p - 2)``."""
     return _trig_fallback(a, _sincos(a)[1], jnp.cos(a.hi))
+
+
+# ---------------------------------------------------------------------------
+# erf and erfc
+
+# p -> number of terms of Weideman's expansion: the fewest that keep its
+# relative error on [1/2, inf) below about u**2 / 4 (measured with mpmath).
+_WEIDEMAN = {8: 10, 11: 14, 24: 34, 53: 78}
+
+
+def _dec_sincos(x: Decimal) -> tuple[Decimal, Decimal]:
+    """``(sin x, cos x)`` for ``|x| <= pi``, by Taylor series (trace time only)."""
+    s, c, term, n = Decimal(0), Decimal(0), Decimal(1), 0
+    while abs(term) > Decimal(10) ** -100:  # term = x**n / n!
+        if n % 4 == 0:
+            c += term
+        elif n % 4 == 1:
+            s += term
+        elif n % 4 == 2:
+            c -= term
+        else:
+            s -= term
+        n += 1
+        term = term * x / n
+    return s, c
+
+
+@functools.cache
+def _erf_consts(dtype: Any) -> tuple[Any, ...]:
+    """Coefficients for `erf` and `erfc` as double words, computed once."""
+    p = _p(dtype)
+    with localcontext() as ctx:
+        ctx.prec = 80
+        pi = 2 * Decimal(_PIO2)
+        rsqpi = 1 / pi.sqrt()
+        # Maclaurin: erf x = x sum_n c_n (x**2)**n, c_n = 2/sqrt(pi) (-1)**n /
+        # (n! (2n + 1)); on |x| < 1/2 stop once 4**-n c_n is below u**2 / 16.
+        mac, f, n = [], Decimal(1), 0
+        while True:
+            c = 2 * rsqpi / (f * (2 * n + 1))
+            mac.append(_words(str(c if n % 2 == 0 else -c), dtype, 2))
+            if c / Decimal(4) ** n < Decimal(2) ** (-2 * p - 4):
+                break
+            n += 1
+            f *= n
+        # Weideman (1994): with Z = (L - x) / (L + x),
+        #   erfcx(x) = 2 sum_{n<N} a_{n+1} Z**n / (L + x)**2 + 1 / (sqrt(pi) (L + x)),
+        # a_n the Fourier coefficients of (L**2 + t**2) exp(-t**2) under
+        # t = L tan(theta / 2), sampled at theta_k = k pi / M, M = 2N. L is his
+        # sqrt(N / sqrt(2)), rounded to a word; the expansion holds for any
+        # L > 0, and the coefficients are computed for the rounded value.
+        big_n = _WEIDEMAN[p]
+        m = 2 * big_n
+        lw = np.dtype(dtype).type(math.sqrt(big_n / math.sqrt(2)))
+        ell = Decimal(float(lw))
+        fk = {}
+        for k in range(-m + 1, m):
+            sn, cs = _dec_sincos(k * pi / (2 * m))
+            t = ell * sn / cs
+            fk[k] = (-t * t).exp() * (ell * ell + t * t)  # f(theta_M = pi) = 0
+        # cosj[j] = cos(j pi / m - pi), an argument within [-pi, pi)
+        cosj = [_dec_sincos(j * pi / m - pi)[1] for j in range(2 * m)]
+        weid = []
+        for n in range(1, big_n + 1):
+            # cos(n k pi / m) = -cos((n k mod 2m) pi / m - pi)
+            a = -sum(v * cosj[(n * k) % (2 * m)] for k, v in fk.items()) / (2 * m)
+            weid.append(_words(str(a), dtype, 2))
+        return (
+            tuple(mac),
+            lw,
+            tuple(weid),
+            _words(str(rsqpi), dtype, 2),
+            _words(str(2 * rsqpi), dtype, 2),
+        )
+
+
+def _sq_limit(dtype: Any) -> float:
+    """``|x|`` beyond which ``exp(-x**2)`` is below every normal number."""
+    return math.sqrt(0.75 * float(jnp.finfo(dtype).maxexp))
+
+
+def _exp_neg_sq(a: Pair) -> Pair:
+    """``exp(-a**2)``, with ``a**2`` carried to about ``u**3`` (relative).
+
+    The error of ``exp(-y)`` is ``|y|`` times the absolute error of ``y``, so
+    ``a**2`` as one rounded double word would cost ``a**2 u**2``. Instead
+    ``hi**2`` and ``2 hi lo`` come from TwoProduct exactly, are summed into a
+    double word ``(h, h2)`` plus a leftover word ``e3``, and
+    ``exp(-a**2) = exp(-(h + h2)) (1 - e3)``. Past `_sq_limit` the plain value
+    (a subnormal or zero) is returned.
+    """
+    dtype = a.hi.dtype
+    lim = jnp.asarray(_sq_limit(dtype), dtype)
+    ok = jnp.abs(a.hi) <= lim
+    hi = jnp.where(ok, a.hi, lim)
+    lo = jnp.where(ok, a.lo, jnp.zeros_like(a.lo))
+    p1, p2 = two_prod(hi, hi)
+    q1, q2 = two_prod(hi + hi, lo)
+    s, e1 = two_sum(p2, q1)
+    h, e2 = two_sum(p1, s)
+    h2, e3 = two_sum(e2, e1 + q2 + lo * lo)
+    e = exp(neg(P(*two_sum(h, h2))))
+    out = add(e, P(-e.hi * e3))
+    naive = jnp.exp(-(a.hi * a.hi))
+    return P(jnp.where(ok, out.hi, naive), jnp.where(ok, out.lo, jnp.zeros_like(lo)))
+
+
+def erf_deriv(a: Pair) -> Pair:
+    """``2 / sqrt(pi) exp(-a**2)``, the derivative of `erf`."""
+    e = _exp_neg_sq(a)
+    return mul(e, _const(_erf_consts(a.hi.dtype)[4], e.hi))
+
+
+def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair]:
+    """Return ``(small, erf(a), erfc(|a|))``.
+
+    ``small`` is ``|a| < 1/2``; ``erf(a)`` is valid there and ``erfc(|a|)``
+    elsewhere (for ``|a|`` up to `_sq_limit`).
+    """
+    dtype = a.hi.dtype
+    mac, lw, weid, rsqpi, _ = _erf_consts(dtype)
+    zero, half = jnp.zeros_like(a.hi), jnp.asarray(0.5, dtype)
+    small = jnp.abs(a.hi) < half
+    # Maclaurin series on the small arguments (0 elsewhere).
+    xs = fence(P(jnp.where(small, a.hi, zero), jnp.where(small, a.lo, zero)))
+    t = fence(mul(xs, xs))
+    s = _const(mac[-1], t.hi)
+    for c in mac[-2::-1]:
+        s = fence(add(mul(s, t), _const(c, t.hi)))
+    m = fence(mul(s, xs))
+    # Weideman's expansion on |a|, clamped to [1/2, _sq_limit].
+    lim = jnp.asarray(_sq_limit(dtype), dtype)
+    neg_a = a.hi < 0
+    xh, xl = jnp.abs(a.hi), jnp.where(neg_a, -a.lo, a.lo)
+    xh, xl = jnp.where(small, half, xh), jnp.where(small, zero, xl)
+    big = xh > lim
+    x = fence(P(jnp.where(big, lim, xh), jnp.where(big, zero, xl)))
+    ell = _const((lw, lw * 0), x.hi)
+    lpx = add(ell, x)
+    z = fence(div(sub(ell, x), lpx))
+    w = _const(weid[-1], z.hi)
+    for c in weid[-2::-1]:
+        w = fence(add(mul(w, z), _const(c, z.hi)))
+    w = div(add(div(add(w, w), lpx), _const(rsqpi, z.hi)), lpx)
+    return small, m, fence(mul(_exp_neg_sq(x), w))
+
+
+def erf(a: Pair) -> Pair:
+    """``erf(a)``, a few ``u**2`` relative, near 0 included.
+
+    The Maclaurin series (DLMF 7.6.1) for ``|a| < 1/2``, else
+    ``sign(a) (1 - erfc(|a|))`` with `erfc` as there.
+    """
+    small, m, w = _erf_parts(a)
+    one = _scalar(1.0, a.hi)
+    big = sub(one, w)
+    big = P(jnp.where(a.hi < 0, -big.hi, big.hi), jnp.where(a.hi < 0, -big.lo, big.lo))
+    out = P(jnp.where(small, m.hi, big.hi), jnp.where(small, m.lo, big.lo))
+    naive = lax.erf(a.hi)
+    fin = jnp.isfinite(a.hi)
+    out = P(jnp.where(fin, out.hi, naive), jnp.where(fin, out.lo, 0))
+    return _fixup(out, naive)
+
+
+def erfc(a: Pair) -> Pair:
+    """``erfc(a) = 1 - erf(a)``, a few ``u**2`` relative, tails included.
+
+    For ``|a| >= 1/2``, ``erfc(|a|) = exp(-a**2) erfcx(|a|)``: ``exp(-a**2)``
+    from `_exp_neg_sq` and the scaled function ``erfcx`` from the rational
+    expansion of J. A. C. Weideman, "Computation of the complex error
+    function", SIAM Journal on Numerical Analysis 31(5), 1497-1518 (1994),
+    at ``z = i|a|``, where it is real and well conditioned (no cancellation).
+    Negative `a` takes ``2 - erfc(|a|)``; ``|a| < 1/2`` takes ``1 - erf(a)``
+    from the Maclaurin series. Results below the smallest normal number are
+    the plain component value with ``lo = 0``.
+    """
+    small, m, w = _erf_parts(a)
+    one, two = _scalar(1.0, a.hi), _scalar(2.0, a.hi)
+    neg_a = a.hi < 0
+    left = sub(two, w)
+    big = P(jnp.where(neg_a, left.hi, w.hi), jnp.where(neg_a, left.lo, w.lo))
+    near = sub(one, m)
+    out = P(jnp.where(small, near.hi, big.hi), jnp.where(small, near.lo, big.lo))
+    naive = lax.erfc(a.hi)
+    keep = jnp.isfinite(a.hi) & (naive >= jnp.finfo(a.hi.dtype).tiny)
+    out = P(jnp.where(keep, out.hi, naive), jnp.where(keep, out.lo, 0))
+    return _fixup(out, naive)
 
 
 def floor(a: Pair) -> Pair:
