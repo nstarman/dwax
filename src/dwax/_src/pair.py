@@ -11,15 +11,25 @@ kernels. Nothing here imports hijax or quax.
 __all__ = (
     "Pair",
     "abs",
+    "acos",
+    "acosh",
     "add",
+    "asin",
+    "asinh",
+    "atan",
+    "atan2",
+    "atanh",
+    "cbrt",
     "ceil",
     "cos",
+    "cosh",
     "div",
     "dot_general",
     "eq",
     "erf",
     "erfc",
     "exp",
+    "exp2",
     "expm1",
     "floor",
     "from_float",
@@ -39,12 +49,18 @@ __all__ = (
     "ne",
     "neg",
     "pow",
+    "rem",
+    "rint",
+    "rsqrt",
     "sign",
     "sin",
+    "sinh",
     "sqrt",
     "square",
     "sub",
     "sum",
+    "tan",
+    "tanh",
     "to_numpy",
     "where",
 )
@@ -60,7 +76,7 @@ import numpy as np
 from jax import lax
 from jaxtyping import ArrayLike
 
-from . import ops, transcendental
+from . import elementary, ops, transcendental
 from .convert import split_plain
 from .fence import fence
 from .kernels.config import resolve_impl
@@ -570,6 +586,233 @@ def cos(x: Pair, /) -> Pair:
 
     """
     return _unary(transcendental.cos, x)
+
+
+def exp2(x: Pair, /) -> Pair:
+    """``2 ** x``, a few ``u**2`` everywhere; exact for integers.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.exp2(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.4142135623731
+
+    """
+    return _unary(transcendental.exp2, x)
+
+
+def tan(x: Pair, /) -> Pair:
+    """``tan(x)``; plain component precision for ``|x| >= 2**(p-2)``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.tan(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.5574077246549
+
+    """
+    return _unary(transcendental.tan, x)
+
+
+def asin(x: Pair, /) -> Pair:
+    """``asin(x)``, a few ``u**2``; NaN for ``|x| > 1``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.asin(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.5235987755983
+
+    """
+    return _unary(elementary.asin, x)
+
+
+def acos(x: Pair, /) -> Pair:
+    """``acos(x)``, a few ``u**2``, near 1 included; NaN for ``|x| > 1``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.acos(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.0471975511966
+
+    """
+    return _unary(elementary.acos, x)
+
+
+def atan(x: Pair, /) -> Pair:
+    """``atan(x)``, a few ``u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.atan(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.7853981633974
+
+    """
+    return _unary(elementary.atan, x)
+
+
+def sinh(x: Pair, /) -> Pair:
+    """``sinh(x)``, a few ``u**2``, near zero included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.sinh(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.1752011936438
+
+    """
+    return _unary(elementary.sinh, x)
+
+
+def cosh(x: Pair, /) -> Pair:
+    """``cosh(x)``, a few ``u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.cosh(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.5430806348152
+
+    """
+    return _unary(elementary.cosh, x)
+
+
+def tanh(x: Pair, /) -> Pair:
+    """``tanh(x)``, a few ``u**2``, near zero included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.tanh(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.7615941559558
+
+    """
+    return _unary(elementary.tanh, x)
+
+
+def asinh(x: Pair, /) -> Pair:
+    """``asinh(x)``, a few ``u**2``, near zero included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.asinh(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.8813735870195
+
+    """
+    return _unary(elementary.asinh, x)
+
+
+def acosh(x: Pair, /) -> Pair:
+    """``acosh(x)``, a few ``u**2``, near 1 included; NaN for ``x < 1``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.acosh(pair.from_float(2.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.3169578969248
+
+    """
+    return _unary(elementary.acosh, x)
+
+
+def atanh(x: Pair, /) -> Pair:
+    """``atanh(x)``, a few ``u**2``, near zero included; NaN for ``|x| > 1``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.atanh(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.5493061443341
+
+    """
+    return _unary(elementary.atanh, x)
+
+
+def cbrt(x: Pair, /) -> Pair:
+    """Cube root, a few ``u**2`` across the whole range.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.cbrt(pair.from_float(2.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.2599210498949
+
+    """
+    return _unary(elementary.cbrt, x)
+
+
+def rsqrt(x: Pair, /) -> Pair:
+    """``1 / sqrt(x)``, a few ``u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.rsqrt(pair.from_float(2.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.7071067811865
+
+    """
+    return _unary(elementary.rsqrt, x)
+
+
+def atan2(y: Operand, x: Operand, /) -> Pair:
+    """Angle of the point ``(x, y)`` in ``[-pi, pi]``, a few ``u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.atan2(pair.from_float(1.0), -1.0)
+    >>> round(float(pair.to_numpy(x)), 13)
+    2.3561944901923
+
+    """
+    return _binary(elementary.atan2, y, x)
+
+
+def rem(x: Operand, y: Operand, /) -> Pair:
+    """Return ``x - y trunc(x / y)``, with the sign of `x`, as `jax.lax.rem`.
+
+    Good to a few ``u**2 |y|``; plain component precision for
+    ``|x / y| >= 2**(p-2)``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.rem(pair.from_float(7.0), 1.5)
+    >>> round(float(pair.to_numpy(x)), 13)
+    1.0
+
+    """
+    return _binary(elementary.rem, x, y)
+
+
+def rint(x: Pair, /) -> Pair:
+    """Round to the nearest integer, halves to even, as `jax.numpy.rint` (exact).
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.rint(pair.from_float(2.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    2.0
+
+    """
+    return _unary(elementary.round_even, x)
 
 
 def erf(x: Pair, /) -> Pair:

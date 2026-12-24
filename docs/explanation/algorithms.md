@@ -29,11 +29,20 @@ correction steps; `sqrt` is one Newton step from the component-precision root.
 by a further power of two, sum a Taylor series and square back; `log` and
 `log1p` take the component-precision logarithm `x0` and correct it with
 `log(1 + y)` for the small residual `y = a e**-x0 - 1`; `sin` and `cos` reduce
-by `k pi/2` and sum Taylor series on `|r| <= pi/4`. `erf` sums its Maclaurin
-series for `|x| < 1/2`; above that, `erfc(|x|) = exp(-x²) erfcx(|x|)`, with `x²`
-carried to about `u³` by TwoProduct so that `exp` loses nothing, and `erfcx`
-from Weideman's rational expansion in `(L - x) / (L + x)`, whose coefficients
-are computed at trace time. `erf` there is `1 - erfc`, and negative `x` uses
+by `k pi/2` and sum Taylor series on `|r| <= pi/4`. `tan` sums the sine series
+there, takes `cos r = sqrt(1 - sin(r)²)`, and divides. `arctan2` corrects the
+component-precision angle `z` once, as the QD library does, by
+`(y cos z - x sin z) / (x cos z + y sin z)`; `arctan`, `arcsin` and `arccos` are
+the angles of `(1, x)`, `(sqrt(1 - x²), x)` and `(x, sqrt(1 - x²))`. The
+hyperbolic functions come from `exp` and `expm1` and their inverses from
+`log1p`, each in a form that does not cancel: `tanh x = -t / (2 + t)` with
+`t = expm1(-2|x|)`, for example. `exp2` splits off the integer exactly, so its
+error does not grow with `x`. `cbrt` and `rsqrt` take the component-precision
+root and correct it to second order. `erf` sums its Maclaurin series for
+`|x| < 1/2`; above that, `erfc(|x|) = exp(-x²) erfcx(|x|)`, with `x²` carried to
+about `u³` by TwoProduct so that `exp` loses nothing, and `erfcx` from
+Weideman's rational expansion in `(L - x) / (L + x)`, whose coefficients are
+computed at trace time. `erf` there is `1 - erfc`, and negative `x` uses
 `erfc(-x) = 2 - erfc(x)`, so no branch cancels. The series are summed by
 Horner's rule: the high-order terms, too small for their rounding errors to
 matter, in component precision, and the rest with one fused double-word
