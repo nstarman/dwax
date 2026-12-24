@@ -13,6 +13,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                                              |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                        |
 | Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
+| Linear algebra | `jnp.linalg.cholesky`, `jax.scipy.linalg.solve_triangular`, `cho_solve`, `lax.linalg.triangular_solve` (every side, triangle and transpose; batched), `jnp.linalg.norm` (all but the matrix `ord=2` and `'nuc'`), `jnp.cross`, `jax.scipy.linalg.block_diag`; see [below](#linear-algebra) |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`                        |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                               |
 
@@ -41,6 +42,27 @@ Half-precision components stay double-word because `jnp.sum`, `jnp.mean` and
 `jnp.var` cast half-precision input to float32 and back. Use `.to_hi()` to leave
 the type on purpose.
 
+### Linear algebra
+
+The factorisations and solves work on a stack of matrices, `(..., n, n)`, one
+column or row per step, each step vectorised over the batch. They are meant for
+small matrices: the compiled graph grows with `n`. Inner products are
+double-word products summed pairwise, so the classical backward-error bounds
+(Higham, _Accuracy and Stability of Numerical Algorithms_, 2nd ed., chapters 8
+and 10) hold with the unit roundoff replaced by a small multiple of `u²`.
+
+| Operation        | Backward error (tested bound)                                         | Observed |
+| ---------------- | --------------------------------------------------------------------- | -------- |
+| Cholesky         | `L Lᵀ = A + ΔA`, `\|ΔA\| <= 8 n u² \|L\| \|Lᵀ\|` elementwise           | `<= 3.3 u²` for `n <= 6` |
+| Triangular solve | `op(T) x = b + Δb`, `\|Δb\| <= 8 n u² \|op(T)\| \|x\|` elementwise | `<= 1.8 u²` for `n <= 6` |
+
+The forward error of the Cholesky factor grows with the condition number
+`κ(A)`, as in any precision: the tests check it is below `8 n κ(A) u²`, and it
+stays below `0.07 κ(A) u²` on random matrices with `κ(A)` up to `1e6`.
+
+A matrix that is not positive definite gives NaNs, as JAX's Cholesky does on
+CPU. Derivatives use JAX's own formulas, in either order.
+
 ### Accuracy of the functions
 
 | Function                | Accuracy                                                                                                 | Range                                                                                                                                                                                                                                                                                    |
@@ -60,6 +82,8 @@ but only at the precision of the constant they use; see
   exponent, and so on. Each needs its own double-word algorithm.
 - Indexing with arrays (gather and scatter).
 - `jax.checkpoint`.
+- `jnp.linalg.norm` with `ord=2`, `ord=-2` or `ord='nuc'` on matrices: they
+  need an SVD.
 - `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.
 - `eqx.filter_jit`: use `jax.jit`.
 - Gradients through `jnp.concatenate`, `jnp.roll` and `lax.dynamic_slice`.

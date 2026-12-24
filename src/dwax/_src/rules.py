@@ -603,3 +603,42 @@ def convert_element_type_dw(
         ).astype(hi.dtype)
         return lax.convert_element_type(whole + step, new_dtype)
     return lax.convert_element_type(hi, new_dtype)
+
+
+# ---------------------------------------------------------------------------
+# Linear algebra
+
+
+@quax.register(lax.linalg.cholesky_p)
+def cholesky_dw(x: DoubleWord, /, **params: Any) -> DoubleWord:
+    return DoubleWord(prims.linalg_bind(lax.linalg.cholesky_p, x.leaf, **params))
+
+
+def _triangular_solve(a: Operand, b: Operand, params: dict[str, Any]) -> DoubleWord:
+    dtype = _dtype_of(a, b)
+    return DoubleWord(
+        prims.linalg_bind(
+            lax.linalg.triangular_solve_p, _lift(a, dtype), _lift(b, dtype), **params
+        )
+    )
+
+
+@quax.register(lax.linalg.triangular_solve_p)
+def triangular_solve_dw_dw(
+    a: DoubleWord, b: DoubleWord, /, **params: Any
+) -> DoubleWord:
+    return _triangular_solve(a, b, params)
+
+
+@quax.register(lax.linalg.triangular_solve_p)
+def triangular_solve_dw_array(
+    a: DoubleWord, b: ArrayLike, /, **params: Any
+) -> DoubleWord:
+    return _triangular_solve(a, b, params)
+
+
+@quax.register(lax.linalg.triangular_solve_p)
+def triangular_solve_array_dw(
+    a: ArrayLike, b: DoubleWord, /, **params: Any
+) -> DoubleWord:
+    return _triangular_solve(a, b, params)

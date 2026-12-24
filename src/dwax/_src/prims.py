@@ -18,12 +18,15 @@ There are few kinds of primitive:
   covers them all. Their transposes are derived by running JAX's own transpose
   of the array operation on a double-word cotangent, through quax.
 - `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
+- `Linalg`: the `jax.lax.linalg` primitives (Cholesky, triangular solve), by
+  the pair algorithms in `dwax._src.linalg`.
 """
 
 __all__ = (
     "cast",
     "compare",
     "elementwise",
+    "linalg_bind",
     "linear",
     "matmul",
     "pack",
@@ -41,7 +44,7 @@ import numpy as np
 from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
-from . import ops, transcendental
+from . import linalg, ops, transcendental
 from .convert import split_plain
 from .eft import two_sum
 from .fence import fence
@@ -720,3 +723,145 @@ def matmul(a: DW, b: DW) -> DW:
     from .kernels.config import resolve_impl  # noqa: PLC0415
 
     return Matmul(_ty(a), _ty(b), resolve_impl())(a, b)
+
+
+# ---------------------------------------------------------------------------
+# Linear algebra
+
+# lax primitive -> (pair algorithm, tangent function); see `linalg`.
+_LINALG: dict[Primitive, tuple[Callable[..., Any], Callable[..., Any]]] = {
+    jax.lax.linalg.cholesky_p: (linalg.cholesky, linalg.cholesky_tangent),
+    jax.lax.linalg.triangular_solve_p: (
+        linalg.triangular_solve,
+        linalg.triangular_solve_tangent,
+    ),
+}
+
+
+class Linalg(HiPrim):
+    """A `jax.lax.linalg` primitive on `DW` operands.
+
+    The value comes from the pair algorithm in `linalg`; the derivatives from
+    JAX's own formula for the primitive (a ``*_tangent`` function in `linalg`),
+    run on `DoubleWord`s through quax. Integer outputs (pivots) stay plain.
+    """
+
+    def __init__(
+        self, prim: Primitive, params: tuple[tuple[str, Any], ...], *avals: DWTy
+    ) -> None:
+        self.in_avals = avals
+        lo_avals = [jax.ShapeDtypeStruct(a.shape, a.dtype) for a in avals]
+        out = jax.eval_shape(lambda *xs: prim.bind(*xs, **dict(params)), *lo_avals)
+        outs = out if isinstance(out, (list, tuple)) else (out,)
+        self._multiple = isinstance(out, (list, tuple))
+        self._dw_out = tuple(jnp.issubdtype(o.dtype, jnp.floating) for o in outs)
+        out_avals = tuple(
+            DWTy(tuple(o.shape), jnp.dtype(o.dtype))
+            if f
+            else ShapedArray(o.shape, o.dtype)
+            for o, f in zip(outs, self._dw_out, strict=True)
+        )
+        self.out_aval = out_avals if self._multiple else out_avals[0]
+        self.params = {"prim": prim, "prim_params": params}
+        super().__init__()
+
+    def _outs(self, out: Any) -> tuple[Any, ...]:
+        return tuple(out) if self._multiple else (out,)
+
+    def expand(self, *args: DW) -> Any:
+        algo, _ = _LINALG[self.prim]
+        out = algo(*(_pair(a) for a in args), **dict(self.prim_params))
+        outs = tuple(
+            _dw(o) if f else o
+            for o, f in zip(self._outs(out), self._dw_out, strict=True)
+        )
+        return outs if self._multiple else outs[0]
+
+    def _tangent_fn(self) -> Callable[..., Any]:
+        _, tangent = _LINALG[self.prim]
+        params = dict(self.prim_params)
+        dw_out = self._dw_out
+
+        def fn(primals: Any, outs: Any, tangents: Any) -> Any:
+            float_outs = tuple(o for o, f in zip(outs, dw_out, strict=True) if f)
+            return tangent(primals, float_outs, tangents, **params)
+
+        return fn
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        from quax import quaxify  # noqa: PLC0415
+
+        from .core import DoubleWord  # noqa: PLC0415  # circular
+
+        out = self(*primals)
+        outs = self._outs(out)
+        wrap = _wrapper(DoubleWord)
+        dts = quaxify(self._tangent_fn())(
+            wrap(primals), wrap(outs), wrap([instantiate_zeros(t) for t in tangents])
+        )
+        dts = iter(dts)
+        touts = tuple(
+            next(dts).leaf if f else _float0_zeros(_ty(o))
+            for o, f in zip(outs, self._dw_out, strict=True)
+        )
+        return out, touts if self._multiple else touts[0]
+
+    def vjp_fwd(self, nzs_in: Any, *args: Any) -> Any:
+        out = self(*args)
+        return out, (args, out)
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        # Transpose the tangent map with JAX (it is linear in the tangents),
+        # on `DoubleWord`s through quax.
+        from quax import quaxify  # noqa: PLC0415
+
+        from .core import DoubleWord, _presented  # noqa: PLC0415  # circular
+
+        args, out = res
+        outs = self._outs(out)
+        gs = self._outs(g) if self._multiple else (g,)
+        g_dw = [
+            instantiate_zeros(c) for c, f in zip(gs, self._dw_out, strict=True) if f
+        ]
+        tangent = self._tangent_fn()
+        zeros = [jnp.zeros(a.shape, _presented(a.dtype)) for a in self.in_avals]
+
+        def bwd(primals: Any, outs: Any, cts: Any) -> Any:
+            _, f_vjp = jax.vjp(lambda *t: tangent(primals, outs, t), *zeros)
+            return f_vjp(tuple(cts))
+
+        wrap = _wrapper(DoubleWord)
+        cts = quaxify(bwd)(wrap(args), wrap(outs), wrap(g_dw))
+        return tuple(_as_leaf(c, a) for c, a in zip(cts, self.in_avals, strict=True))
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        args = [
+            _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
+        ]
+        out = linalg_bind(self.prim, *args, **dict(self.prim_params))
+        specs = tuple(DWSpec() if f else 0 for f in self._dw_out)
+        return out, specs if self._multiple else specs[0]
+
+
+def _wrapper(cls: type) -> Callable[[Any], Any]:
+    """Wrap every `DW` in a (nested) sequence as `cls`; leave the rest."""
+
+    def wrap(xs: Any) -> Any:
+        return [cls(x) if isinstance(x, DW) else x for x in xs]
+
+    return wrap
+
+
+def _as_leaf(ct: Any, aval: DWTy) -> DW:
+    """Return a cotangent from quax as a `DW`, lifting a plain array (``lo = 0``)."""
+    from .core import DoubleWord  # noqa: PLC0415  # circular
+
+    if isinstance(ct, DoubleWord):
+        return ct.leaf
+    ct = jnp.asarray(ct, aval.dtype)
+    return pack(ct, jnp.zeros_like(ct), normalize=False)
+
+
+def linalg_bind(prim: Primitive, *args: DW, **params: Any) -> Any:
+    """Bind a `Linalg` primitive for the `jax.lax.linalg` primitive `prim`."""
+    return Linalg(prim, _freeze(params), *(_ty(a) for a in args))(*args)

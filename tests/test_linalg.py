@@ -1,0 +1,332 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+"""Dense linear algebra: accuracy against exact (Decimal) references, derivatives
+in both orders against JAX's own, and batching."""
+
+import decimal
+
+import jax
+import jax.numpy as jnp
+import jax.scipy.linalg as jsl
+import numpy as np
+import pytest
+import quax
+from jax import lax
+
+import dwax
+from dwax import DoubleWord
+
+from .conftest import TOL, to_dec
+
+# Unit roundoff squared of each component dtype.
+U2 = {jnp.float32: 2.0**-48, jnp.float64: 2.0**-106}
+# Constant in the tested backward-error bounds ``C * n * u**2``.
+C = 8
+
+
+def _dw(x: np.ndarray, dtype: type, rng: np.random.Generator) -> DoubleWord:
+    """`x` rounded to `dtype`, plus a random genuine ``lo`` (symmetric if `x` is)."""
+    hi = x.astype(jnp.dtype(dtype))
+    tail = (
+        rng.uniform(-0.5, 0.5, x.shape) * np.spacing(np.abs(hi).astype(np.float64)) / 2
+    )
+    if x.ndim >= 2 and np.array_equal(x, np.swapaxes(x, -1, -2)):
+        tail = (tail + np.swapaxes(tail, -1, -2)) / 2
+    return DoubleWord.from_parts(jnp.asarray(hi), jnp.asarray(tail, dtype))
+
+
+def _spd(
+    rng: np.random.Generator, shape: tuple[int, ...], n: int, cond: float
+) -> np.ndarray:
+    """Symmetric positive definite matrices with 2-norm condition number `cond`."""
+    q, _ = np.linalg.qr(rng.normal(size=(*shape, n, n)))
+    w = np.geomspace(1.0, 1.0 / cond, n)
+    a = (q * w[..., None, :]) @ np.swapaxes(q, -1, -2)
+    return (a + np.swapaxes(a, -1, -2)) / 2
+
+
+def _abs(m: np.ndarray) -> np.ndarray:
+    return np.vectorize(abs, otypes=[object])(m)
+
+
+def _mT(m: np.ndarray) -> np.ndarray:  # noqa: N802
+    return np.swapaxes(m, -1, -2)
+
+
+def _matmul(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    """Batched matrix product of object (Decimal) arrays."""
+    return np.einsum("...ij,...jk->...ik", a, b, optimize=False)
+
+
+def _dec_cholesky(a: np.ndarray) -> np.ndarray:
+    """Exact-to-1000-digits Cholesky of one Decimal matrix."""
+    n = a.shape[-1]
+    lo = np.full((n, n), decimal.Decimal(0), dtype=object)
+    for j in range(n):
+        s = a[j, j] - sum(lo[j, k] ** 2 for k in range(j))
+        lo[j, j] = s.sqrt()
+        for i in range(j + 1, n):
+            lo[i, j] = (a[i, j] - sum(lo[i, k] * lo[j, k] for k in range(j))) / lo[j, j]
+    return lo
+
+
+def _assert_backward(
+    residual: np.ndarray, scale: np.ndarray, n: int, dtype: type
+) -> None:
+    """``|residual| <= C * n * u**2 * scale`` elementwise."""
+    bound = decimal.Decimal(C * n * U2[dtype])
+    worst = max(
+        float(abs(r) / s) if s else (0.0 if r == 0 else np.inf)
+        for r, s in zip(residual.ravel(), scale.ravel(), strict=True)
+    )
+    assert worst <= bound, (worst / float(U2[dtype]) / n, "n u**2")
+
+
+# ---------------------------------------------------------------------------
+# Cholesky
+
+
+@pytest.mark.parametrize("n", [1, 3, 6])
+def test_cholesky_backward_error(dtype, n):
+    rng = np.random.default_rng(n)
+    a = _dw(_spd(rng, (4,), n, 1e3), dtype, rng)
+    lo = jax.jit(quax.quaxify(jnp.linalg.cholesky))(a)
+    da, dl = to_dec(a), to_dec(lo)
+    assert all(v == 0 for v in np.triu(dl, 1).ravel())
+    _assert_backward(
+        da - _matmul(dl, _mT(dl)), _matmul(_abs(dl), _abs(_mT(dl))), n, dtype
+    )
+
+
+@pytest.mark.parametrize("cond", [1e2, 1e6])
+def test_cholesky_forward_error(dtype, cond):
+    # Against the exact factor of the same (double-word) input: the error is
+    # at most about cond(A) * n * u**2 relative.
+    rng = np.random.default_rng(int(cond))
+    n = 6
+    a = _dw(_spd(rng, (3,), n, cond), dtype, rng)
+    lo = jax.jit(
+        quax.quaxify(lambda x: lax.linalg.cholesky(x, symmetrize_input=False))
+    )(a)
+    da, dl = to_dec(a), to_dec(lo)
+    for k in range(3):
+        ref = _dec_cholesky(da[k])
+        err = max(abs(g - r) for g, r in zip(dl[k].ravel(), ref.ravel(), strict=True))
+        assert float(err / max(abs(r) for r in ref.ravel())) < C * n * cond * U2[dtype]
+
+
+def test_cholesky_reads_the_lower_triangle(dtype):
+    rng = np.random.default_rng(3)
+    a = _spd(rng, (), 4, 10.0)
+    upper_junk = np.where(np.triu(np.ones((4, 4)), 1) > 0, np.nan, a)
+    f = jax.jit(quax.quaxify(lambda x: lax.linalg.cholesky(x, symmetrize_input=False)))
+    got = f(_dw(upper_junk, dtype, rng)).to_numpy(np.float64)
+    np.testing.assert_allclose(got, np.linalg.cholesky(a), rtol=1e-6, atol=1e-6)
+
+
+def test_cholesky_not_positive_definite_is_nan(dtype):
+    a = np.array(
+        [[[4.0, 2.0], [2.0, 1.0]], [[1.0, 0.0], [0.0, -1.0]], [[2.0, 0.0], [0.0, 3.0]]]
+    )
+    out = jax.jit(quax.quaxify(jnp.linalg.cholesky))(DoubleWord.from_numpy(a, dtype))
+    got = out.to_numpy(np.float64)
+    # NaN where JAX gives NaN: the lower triangle (`jnp.linalg.cholesky` zeroes
+    # the upper one).
+    assert np.isnan(
+        np.tril(got[:2])[..., np.tril_indices(2)[0], np.tril_indices(2)[1]]
+    ).all()
+    np.testing.assert_array_equal(np.isnan(got), np.isnan(jnp.linalg.cholesky(a)))
+    np.testing.assert_allclose(got[2], np.sqrt([[2.0, 0.0], [0.0, 3.0]]) * np.eye(2))
+
+
+# ---------------------------------------------------------------------------
+# Triangular solve
+
+
+@pytest.mark.parametrize("left_side", [True, False])
+@pytest.mark.parametrize("lower", [True, False])
+@pytest.mark.parametrize("transpose_a", [False, True])
+@pytest.mark.parametrize("unit_diagonal", [False, True])
+def test_triangular_solve(dtype, left_side, lower, transpose_a, unit_diagonal):
+    rng = np.random.default_rng(5)
+    n, m = 5, 3
+    t = rng.normal(size=(2, n, n)) + 3 * np.eye(n)
+    keep = np.tril(np.ones((n, n))) if lower else np.triu(np.ones((n, n)))
+    if unit_diagonal:
+        keep = keep - np.eye(n)
+    # The other triangle (and a unit diagonal) must not be read: make it NaN.
+    t = np.where(keep > 0, t, np.nan)
+    b = rng.normal(size=(2, n, m) if left_side else (2, m, n))
+    td, bd = _dw(t, dtype, rng), _dw(b, dtype, rng)
+    params = {
+        "left_side": left_side,
+        "lower": lower,
+        "transpose_a": transpose_a,
+        "unit_diagonal": unit_diagonal,
+    }
+    x = jax.jit(quax.quaxify(lambda t, b: lax.linalg.triangular_solve(t, b, **params)))(
+        td, bd
+    )
+
+    tt = to_dec(td)
+    tt = np.where(keep > 0, tt, decimal.Decimal(0))
+    if unit_diagonal:
+        tt = tt + np.eye(n, dtype=int).astype(object) * decimal.Decimal(1)
+    op = _mT(tt) if transpose_a else tt
+    dx, db = to_dec(x), to_dec(bd)
+    prod = _matmul(op, dx) if left_side else _matmul(dx, op)
+    scale = _matmul(_abs(op), _abs(dx)) if left_side else _matmul(_abs(dx), _abs(op))
+    _assert_backward(db - prod, scale, n, dtype)
+
+
+def test_solve_triangular_and_cho_solve_vectors(dtype):
+    # The `jax.scipy.linalg` entry points, with a batch of vectors.
+    rng = np.random.default_rng(6)
+    n = 4
+    a = _dw(_spd(rng, (3,), n, 1e2), dtype, rng)
+    b = _dw(rng.normal(size=(3, n)), dtype, rng)
+
+    def f(a, b):
+        c = jnp.linalg.cholesky(a)
+        y = jsl.solve_triangular(c, b[..., None], lower=True)[..., 0]
+        x = jsl.cho_solve((c, True), b[..., None])[..., 0]
+        return y, x
+
+    y, x = jax.jit(quax.quaxify(f))(a, b)
+    da, db, dx = to_dec(a), to_dec(b), to_dec(x)
+    resid = db - np.einsum("...ij,...j->...i", da, dx, optimize=False)
+    scale = np.einsum("...ij,...j->...i", _abs(da), _abs(dx), optimize=False)
+    # Two triangular solves and a factorisation: cond(A) enters, so a looser C.
+    _assert_backward(resid, scale * 100, n, dtype)
+    assert y.hi.shape == (3, n)
+
+
+# ---------------------------------------------------------------------------
+# Derivatives, both orders, against JAX's own rules on the hi words
+
+
+def _ref_tol(dtype):
+    return 1e-5 if dtype == jnp.float32 else 1e-11
+
+
+def _check_grads(dtype, f, args):
+    """`jax.grad` outside `quaxify`, inside it, and `jax.jvp` outside, vs JAX."""
+    rng = np.random.default_rng(11)
+    plain = [np.asarray(a, jnp.dtype(dtype)) for a in args]
+    dws = [_dw(p, dtype, rng) for p in plain]
+    # The reference sees the same inputs, rounded to the component dtype.
+    plain = [jnp.asarray(d.hi) for d in dws]
+    argnums = tuple(range(len(args)))
+
+    def scalar(*xs):
+        return jnp.sum(jnp.sin(f(*xs)))
+
+    ref = jax.grad(scalar, argnums)(*plain)
+    outside = jax.grad(lambda *xs: quax.quaxify(scalar)(*xs).hi, argnums)(*dws)
+    inside = quax.quaxify(jax.grad(scalar, argnums))(*dws)
+    tol = _ref_tol(dtype)
+    for got in (outside, inside):
+        for g, r in zip(got, ref, strict=True):
+            np.testing.assert_allclose(g.to_numpy(np.float64), r, rtol=tol, atol=tol)
+
+    tangents = [jnp.asarray(rng.normal(size=p.shape), p.dtype) for p in plain]
+    _, ref_t = jax.jvp(f, plain, tangents)
+    _, got_t = jax.jvp(quax.quaxify(f), dws, [DoubleWord(t) for t in tangents])
+    np.testing.assert_allclose(got_t.to_numpy(np.float64), ref_t, rtol=tol, atol=tol)
+
+
+def test_cholesky_derivatives(dtype):
+    a = _spd(np.random.default_rng(7), (2,), 4, 10.0)
+    _check_grads(dtype, jnp.linalg.cholesky, [a])
+
+
+@pytest.mark.parametrize("left_side", [True, False])
+@pytest.mark.parametrize("transpose_a", [False, True])
+def test_triangular_solve_derivatives(dtype, left_side, transpose_a):
+    rng = np.random.default_rng(8)
+    t = np.tril(rng.normal(size=(2, 4, 4))) + 3 * np.eye(4)
+    b = rng.normal(size=(2, 4, 3) if left_side else (2, 3, 4))
+
+    def f(t, b):
+        return lax.linalg.triangular_solve(
+            jnp.tril(t), b, left_side=left_side, lower=True, transpose_a=transpose_a
+        )
+
+    _check_grads(dtype, f, [t, b])
+
+
+# ---------------------------------------------------------------------------
+# Batching
+
+
+def test_vmap_cholesky_solve(dtype):
+    rng = np.random.default_rng(9)
+    a = _dw(_spd(rng, (5,), 3, 10.0), dtype, rng)
+    b = _dw(rng.normal(size=(5, 3, 2)), dtype, rng)
+
+    def f(a, b):
+        return jsl.cho_solve((jnp.linalg.cholesky(a), True), b)
+
+    batched = jax.jit(quax.quaxify(f))(a, b).to_numpy(np.float64)
+    inside = quax.quaxify(jax.vmap(f))(a, b).to_numpy(np.float64)
+    outside = jax.vmap(
+        quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=5
+    )(a, b).to_numpy(np.float64)
+    # One unbatched operand: the columns of b[0] as a batch, against a[0].
+    cols = DoubleWord(
+        jnp.moveaxis(b.hi[0], -1, 0)[..., None], jnp.moveaxis(b.lo[0], -1, 0)[..., None]
+    )
+    half = jax.vmap(
+        quax.quaxify(f), in_axes=(None, dwax.MAPPED), out_axes=dwax.MAPPED, axis_size=2
+    )(DoubleWord(a.hi[0], a.lo[0]), cols).to_numpy(np.float64)
+    np.testing.assert_array_equal(inside, batched)
+    np.testing.assert_array_equal(outside, batched)
+    np.testing.assert_allclose(
+        np.moveaxis(half[..., 0], 0, -1), batched[0], rtol=TOL[dtype]
+    )
+
+
+# ---------------------------------------------------------------------------
+# Functions that already compose from supported primitives
+
+
+def test_norm_cross_block_diag(dtype):
+    rng = np.random.default_rng(10)
+    v = _dw(rng.normal(size=(2, 3)), dtype, rng)
+    m = _dw(rng.normal(size=(3, 3)), dtype, rng)
+    dv, dm = to_dec(v), to_dec(m)
+
+    norm = jax.jit(quax.quaxify(lambda v: jnp.linalg.norm(v, axis=-1)))(v)
+    fro = jax.jit(quax.quaxify(jnp.linalg.norm))(m)
+    one = jax.jit(quax.quaxify(lambda m: jnp.linalg.norm(m, ord=1)))(m)
+    inf = jax.jit(quax.quaxify(lambda v: jnp.linalg.norm(v, ord=jnp.inf, axis=-1)))(v)
+    cross = jax.jit(quax.quaxify(lambda v: jnp.cross(v[0], v[1])))(v)
+    bd = jax.jit(quax.quaxify(jsl.block_diag))(m, v)
+
+    tol = decimal.Decimal(8 * U2[dtype])
+    for got, ref in (
+        (norm, [sum(x * x for x in row).sqrt() for row in dv]),
+        (fro, [sum(x * x for x in dm.ravel()).sqrt()]),
+        (one, [max(sum(abs(x) for x in col) for col in dm.T)]),
+        (inf, [max(abs(x) for x in row) for row in dv]),
+    ):
+        for g, r in zip(to_dec(got).ravel(), ref, strict=True):
+            assert abs(g - r) <= tol * r
+    a, b = dv
+    ref = [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+    scale = [
+        abs(a[1] * b[2]) + abs(a[2] * b[1]),
+        abs(a[2] * b[0]) + abs(a[0] * b[2]),
+        abs(a[0] * b[1]) + abs(a[1] * b[0]),
+    ]
+    for g, r, s in zip(to_dec(cross), ref, scale, strict=True):
+        assert abs(g - r) <= tol * s
+    got = to_dec(bd)
+    assert got.shape == (5, 6)
+    assert (got[:3, :3] == dm).all()
+    assert (got[3:, 3:] == dv).all()
+    assert all(x == 0 for x in got[:3, 3:].ravel())
+    assert all(x == 0 for x in got[3:, :3].ravel())
