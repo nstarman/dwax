@@ -9,7 +9,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 | Kind        | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`                                                                                                                                                                                                                                                                                                                                         |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval`                                                                                                                                                                                                                                                                                                                          |
 | Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                                                     |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                                                                                                                                                          |
@@ -102,27 +102,27 @@ The [`dwax.pair`](api/pair.md) functions run the same algorithms as the
 `DoubleWord` operations above, with the same accuracy. Each takes `Pair`s, and
 the binary ones also take plain arrays and Python numbers as one operand.
 
-| `DoubleWord` operation                   | `dwax.pair` function                   |
-| ---------------------------------------- | -------------------------------------- |
-| `+`, `-`, `*`, `/`, unary `-`            | `add`, `sub`, `mul`, `div`, `neg`      |
-| `sqrt`, `square`, `x ** n` (integer `n`) | `sqrt`, `square`, `integer_pow`        |
-| `x ** y`, `jnp.power`, `lax.pow`         | `pow`                                  |
-| `abs`, `sign`, `maximum`, `minimum`      | `abs`, `sign`, `maximum`, `minimum`    |
-| `exp`, `expm1`, `log`, `log1p`, `log2`   | `exp`, `expm1`, `log`, `log1p`, `log2` |
-| `jnp.exp2`, `jnp.cbrt`, `lax.rsqrt`      | `exp2`, `cbrt`, `rsqrt`                |
-| `sin`, `cos`, `tan`                      | `sin`, `cos`, `tan`                    |
-| `arcsin`, `arccos`, `arctan`, `arctan2`  | `asin`, `acos`, `atan`, `atan2`        |
-| `sinh`, `cosh`, `tanh`                   | `sinh`, `cosh`, `tanh`                 |
-| `arcsinh`, `arccosh`, `arctanh`          | `asinh`, `acosh`, `atanh`              |
-| `jnp.fmod`, `lax.rem`                    | `rem`                                  |
-| `floor`, `ceil`, `jnp.round`, `jnp.rint` | `floor`, `ceil`, `rint`                |
-| `jax.nn.sigmoid` (`lax.logistic`)        | `logistic`                             |
-| `jax.scipy.special.erf`, `erfc`          | `erf`, `erfc`                          |
-| `<`, `<=`, `>`, `>=`, `==`, `!=`         | `lt`, `le`, `gt`, `ge`, `eq`, `ne`     |
-| `jnp.where`                              | `where`                                |
-| `jnp.sum`                                | `sum`                                  |
-| `@`, `jnp.matmul`, `lax.dot_general`     | `matmul`, `dot_general`                |
-| `DoubleWord.from_numpy`, `.to_numpy()`   | `from_float`, `to_numpy`               |
+| `DoubleWord` operation                             | `dwax.pair` function                   |
+| -------------------------------------------------- | -------------------------------------- |
+| `+`, `-`, `*`, `/`, unary `-`                      | `add`, `sub`, `mul`, `div`, `neg`      |
+| `sqrt`, `square`, `x ** n` (integer `n`)           | `sqrt`, `square`, `integer_pow`        |
+| `x ** y`, `jnp.power`, `lax.pow`                   | `pow`                                  |
+| `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval` | `abs`, `sign`, `maximum`, `minimum`    |
+| `exp`, `expm1`, `log`, `log1p`, `log2`             | `exp`, `expm1`, `log`, `log1p`, `log2` |
+| `jnp.exp2`, `jnp.cbrt`, `lax.rsqrt`                | `exp2`, `cbrt`, `rsqrt`                |
+| `sin`, `cos`, `tan`                                | `sin`, `cos`, `tan`                    |
+| `arcsin`, `arccos`, `arctan`, `arctan2`            | `asin`, `acos`, `atan`, `atan2`        |
+| `sinh`, `cosh`, `tanh`                             | `sinh`, `cosh`, `tanh`                 |
+| `arcsinh`, `arccosh`, `arctanh`                    | `asinh`, `acosh`, `atanh`              |
+| `jnp.fmod`, `lax.rem`                              | `rem`                                  |
+| `floor`, `ceil`, `jnp.round`, `jnp.rint`           | `floor`, `ceil`, `rint`                |
+| `jax.nn.sigmoid` (`lax.logistic`)                  | `logistic`                             |
+| `jax.scipy.special.erf`, `erfc`                    | `erf`, `erfc`                          |
+| `<`, `<=`, `>`, `>=`, `==`, `!=`                   | `lt`, `le`, `gt`, `ge`, `eq`, `ne`     |
+| `jnp.where`                                        | `where`                                |
+| `jnp.sum`                                          | `sum`                                  |
+| `@`, `jnp.matmul`, `lax.dot_general`               | `matmul`, `dot_general`                |
+| `DoubleWord.from_numpy`, `.to_numpy()`             | `from_float`, `to_numpy`               |
 
 Structural operations (reshape, slicing, `concatenate`, ...) have no `dwax.pair`
 function: apply the `jax.numpy` one to `hi` and to `lo`. `pair.log2` holds

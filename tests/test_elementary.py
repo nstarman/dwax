@@ -489,6 +489,33 @@ def test_composed(dtype, f, ref):
     assert max_rel_err(got, _ref(_prec80(ref), x)) < 100 * _u2(dtype)
 
 
+@pytest.mark.skipif(
+    not hasattr(jax.lax, "polynomial_p"),
+    reason="a primitive from JAX 0.12; a scan before",
+)
+def test_polyval(dtype):
+    # The coefficients or the argument may be plain.
+    rng = np.random.default_rng(50)
+    p, x = random_dw(rng, 4, dtype), random_dw(rng, 16, dtype)
+    plain = jnp.asarray([3.0, -1.0, 0.5], dtype)
+
+    def horner(cs, v):
+        return functools.reduce(lambda acc, c: acc * v + c, cs, Decimal(0))
+
+    cases = [(p, x), (plain, x), (p, plain)]
+    for cs, v in cases:
+        got = jax.jit(quax.quaxify(jnp.polyval))(cs, v)
+        assert isinstance(got, DoubleWord)
+        dc, dv = (
+            to_dec(a if isinstance(a, DoubleWord) else DoubleWord(a)) for a in (cs, v)
+        )
+        ref = np.array([horner(dc, d) for d in dv])
+        err = np.abs(to_dec(got) - ref)
+        assert float(err.max()) < 500 * _u2(dtype)
+    g = quax.quaxify(jax.grad(lambda x: jnp.sum(jnp.polyval(plain, x))))(x)
+    assert max_rel_err(g, [6 * d - 1 for d in to_dec(x)]) < (100 * _u2(dtype))
+
+
 @pytest.mark.parametrize(
     ("name", "limit"),
     [

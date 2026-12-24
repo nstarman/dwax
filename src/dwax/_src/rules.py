@@ -333,6 +333,24 @@ if _one_minus_square_p is not None:
         return prims.one_minus_square(x)
 
 
+# From JAX 0.12, in `jnp.polyval`; before, that is a multiply-add loop.
+_polynomial_p: Any = getattr(lax, "polynomial_p", None)
+if _polynomial_p is not None:
+
+    @quax.register(_polynomial_p)
+    def polynomial_dw(
+        x: Operand, /, *coeffs: Operand, **params: Any
+    ) -> DoubleWord | Array:
+        """``sum_k coeffs[k] x**k`` by Horner's rule."""
+        if not any(isinstance(v, DoubleWord) for v in (x, *coeffs)):
+            return _polynomial_p.bind(x, *coeffs, **params)
+        x_, *cs = _lift_all(x, *coeffs)
+        out = cs[-1]
+        for c in reversed(cs[:-1]):
+            out = prims.add(prims.mul(out, x_), c)
+        return DoubleWord(out)
+
+
 @quax.register(lax.integer_pow_p, unwrap=DoubleWord)
 def integer_pow_dw(x: DW, /, *, y: int, **_: Any) -> DW:
     return prims.integer_pow(x, y)
