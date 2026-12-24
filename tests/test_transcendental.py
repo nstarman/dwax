@@ -203,6 +203,11 @@ def _rel(out, ref_fn):
         ("expm1", (-40.0, -10.0), (-700.0, -40.0)),
         ("log1p", (-0.9999999, -0.6), (-0.9999999, -0.6)),  # near -1
         ("log1p", (1.0, 1e30), (1.0, 1e300)),
+        # Both sides of the switch at |a| = 1/2 between the direct series and
+        # the series of the reduced 1 + a, which share one evaluation.
+        ("log1p", (0.45, 0.55), (0.45, 0.55)),
+        ("log1p", (-0.55, -0.45), (-0.55, -0.45)),
+        ("log1p", (-0.45, -1e-6), (-0.45, -1e-6)),
         ("sin", (6.0, 1e6), (6.0, 1e15)),  # well inside 2**(p - 2)
         ("cos", (6.0, 1e6), (6.0, 1e15)),
     ],

@@ -193,27 +193,35 @@ def _exponent(x: Any) -> Any:
     return jnp.where(m >= np.sqrt(2.0).astype(dtype), e + 1, e)
 
 
-def _log_parts(a: Pair, x0: Any) -> tuple[Any, Pair]:
-    """``(e, log(m))`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
+def _reduce_log(a: Pair, x0: Any) -> tuple[Any, Pair]:
+    """``(e, m - 1)`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
     ok = jnp.isfinite(x0) & (a.hi > 0)
     hi = jnp.where(ok, a.hi, jnp.ones_like(a.hi))
     e = _exponent(hi)
     m = _ldexp(P(hi, jnp.where(ok, a.lo, jnp.zeros_like(a.lo))), -e)
     # m - 1 is exact (Sterbenz), and log1p's small-argument path keeps the
     # relative accuracy of results near zero (a near 1).
-    return e, _log1p_small(fence(sub(m, _scalar(1.0, m.hi))))
+    return e, fence(sub(m, _scalar(1.0, m.hi)))
+
+
+def _log_parts(a: Pair, x0: Any) -> tuple[Any, Pair]:
+    """``(e, log(m))`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
+    e, t = _reduce_log(a, x0)
+    return e, _log1p_small(t)
+
+
+def _plus_eln2(e: Any, lm: Pair) -> Pair:
+    """``e ln 2 + lm`` for integral `e` (exactly ``lm`` where ``e == 0``)."""
+    c0, c1, c2 = (np.asarray(w, e.dtype) for w in _words(_LN2, e.dtype, 3))
+    eln2 = add(P(*two_prod(e, c0)), P(*two_prod(e, c1)))  # type: ignore[arg-type]
+    return add(add(eln2, P(e * c2)), lm)
 
 
 def log(a: Pair) -> Pair:
     """``log(a)``, as ``e ln 2 + log(m)`` with ``a = m 2**e``, ``m ~ 1``."""
-    dtype = a.hi.dtype
     x0 = jnp.log(a.hi)
     e, lm = _log_parts(a, x0)
-    ln2 = _words(_LN2, dtype, 3)
-    c0, c1, c2 = (np.asarray(w, dtype) for w in ln2)
-    eln2 = add(P(*two_prod(e, c0)), P(*two_prod(e, c1)))  # type: ignore[arg-type]
-    eln2 = add(eln2, P(e * c2))
-    return _fixup(add(eln2, lm), x0)
+    return _fixup(_plus_eln2(e, lm), x0)
 
 
 def ln2_words(dtype: Any) -> tuple[Any, Any]:
@@ -237,10 +245,24 @@ def log2(a: Pair) -> Pair:
     return _fixup(out, x0)
 
 
+def _exp_expm1_small(a: Pair) -> tuple[Pair, Pair]:
+    """``(exp(a), expm1(a))`` for ``|a| < 1``, from one series evaluation."""
+    dtype = a.hi.dtype
+    k, s = _expm1_parts(a)  # |k| <= 2: no range handling needed
+    one = _scalar(1.0, s.hi)
+    e = _ldexp(add(s, one), k)
+    pk = _pow2(k)  # 2**k - 1 is exact as a pair
+    em = add(P(*two_sum(pk, -jnp.ones_like(pk))), _ldexp(s, k))
+    # Below u**2, expm1(a) is a to u**2; the series' scaling would flush lo.
+    tiny = jnp.abs(a.hi) < jnp.asarray(2.0 ** (-2 * _p(dtype)), dtype)
+    em = P(jnp.where(tiny, a.hi, em.hi), jnp.where(tiny, a.lo, em.lo))
+    return e, em
+
+
 def _log1p_small(a: Pair) -> Pair:
     """``log(1 + a)`` for ``|a| < 1/2``: ``x0 + log(1 + y)``, ``y`` tiny."""
     x0 = jnp.log1p(a.hi)
-    e, em = exp(P(-x0)), expm1(P(-x0))
+    e, em = _exp_expm1_small(P(-x0))
     y = fence(add(em, mul(a, e)))
     return _log_step(x0, y)
 
@@ -248,19 +270,21 @@ def _log1p_small(a: Pair) -> Pair:
 def log1p(a: Pair) -> Pair:
     """``log(1 + a)``, accurate for small `a`.
 
-    For ``|a| < 1/2`` the small-argument path; otherwise ``log`` of the double
-    word ``1 + a``, which is exact enough (``1 + a.hi`` is exact near -1).
+    For ``|a| < 1/2``, ``log1p`` of `a` directly; otherwise ``e ln 2 +
+    log1p(m - 1)`` with the double word ``1 + a = m 2**e`` (``1 + a.hi`` is
+    exact near -1). The argument is chosen first, so the series runs once.
     """
     x0 = jnp.log1p(a.hi)
     small = jnp.abs(a.hi) < jnp.asarray(0.5, a.hi.dtype)
-    zero = jnp.zeros_like(a.hi)
-    near = _log1p_small(P(jnp.where(small, a.hi, zero), jnp.where(small, a.lo, zero)))
-    far = log(add(_scalar(1.0, a.hi), a))
-    out = P(jnp.where(small, near.hi, far.hi), jnp.where(small, near.lo, far.lo))
-    # The plain result decides only non-finite and zero cases; near -1 it is
-    # -inf even where 1 + a > 0, so take log's.
-    naive = jnp.where(small, x0, far.hi)
-    return _fixup(out, naive)
+    b = add(_scalar(1.0, a.hi), a)
+    xb = jnp.log(b.hi)
+    e, t = _reduce_log(b, xb)
+    e = jnp.where(small, jnp.zeros_like(e), e)
+    t = P(jnp.where(small, a.hi, t.hi), jnp.where(small, a.lo, t.lo))
+    out = _plus_eln2(e, _log1p_small(t))
+    # The plain result decides only non-finite and zero cases; near -1
+    # log1p(a.hi) is -inf even where 1 + a > 0, so take log(1 + a)'s.
+    return _fixup(out, jnp.where(small, x0, xb))
 
 
 def _sincos(a: Pair) -> tuple[Pair, Pair]:
