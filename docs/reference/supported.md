@@ -7,16 +7,20 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 ## `DoubleWord`
 
-| Kind        | Operations                                                                                                                                                               |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                                                |
-| Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                       |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                 |
-| Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                            |
-| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype` |
-| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                        |
+| Kind        | Operations                                                                                                                                                                                      |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                                                                       |
+| Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                                              |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                        |
+| Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`                        |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                               |
 
 `u` is the unit roundoff of the component dtype.
+
+`cumprod` multiplies runs of neighbours before it reaches the whole prefix, so a
+run that overflows or underflows on its own gives `inf` or 0 there, even where
+the prefix product is in range.
 
 ### Converting between dtypes
 
@@ -54,7 +58,6 @@ but only at the precision of the constant they use; see
 
 - Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
   exponent, and so on. Each needs its own double-word algorithm.
-- `cumsum`.
 - Indexing with arrays (gather and scatter).
 - `jax.checkpoint`.
 - `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.

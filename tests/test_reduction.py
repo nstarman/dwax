@@ -114,3 +114,86 @@ def test_max_axes_nan_and_grad(dtype):
         got = to_dec(g)
         assert all(v == 0 for i, v in enumerate(got) if i != k)
         assert abs((got[k] - 2 * d.ravel()[k]) / got[k]) < TOL[dtype]
+
+
+def _prefix(values, fn):
+    out, acc = [], None
+    for v in values:
+        acc = v if acc is None else fn(acc, v)
+        out.append(acc)
+    return out
+
+
+@pytest.mark.parametrize("n", [1, 2, 7, 1000, 1025])
+def test_cumsum(dtype, n):
+    x = random_dw(np.random.default_rng(8), n, dtype, lo=-1, hi=1000)
+    d = list(to_dec(x))
+    out = jax.jit(quax.quaxify(jnp.cumsum))(x)
+    assert isinstance(out, DoubleWord)
+    assert max_rel_err(out, _prefix(d, lambda a, b: a + b)) < TOL[dtype]
+
+
+def test_cumulative_axes_reverse_and_exactness(dtype):
+    x = random_dw(np.random.default_rng(9), 60, dtype, lo=-2, hi=2)
+    d = to_dec(x).reshape(3, 4, 5)
+
+    @jax.jit
+    @quax.quaxify
+    def f(x):
+        x = x.reshape(3, 4, 5)
+        return (
+            jax.lax.cumsum(x, axis=1, reverse=True),
+            jax.lax.cumprod(x, axis=2),
+            jax.lax.cummax(x, axis=0),
+            jax.lax.cummin(x, axis=2, reverse=True),
+        )
+
+    s, p, mx, mn = f(x)
+    rev = lambda v, fn: _prefix(v[::-1], fn)[::-1]  # noqa: E731
+    ref_s = np.array(
+        [
+            [rev(list(d[i, :, k]), lambda a, b: a + b) for k in range(5)]
+            for i in range(3)
+        ]
+    ).transpose(0, 2, 1)
+    ref_p = np.array(
+        [
+            [_prefix(list(d[i, j]), lambda a, b: a * b) for j in range(4)]
+            for i in range(3)
+        ]
+    )
+    ref_mx = np.array(
+        [_prefix(list(d[:, j, k]), max) for j in range(4) for k in range(5)]
+    ).T.reshape(3, 4, 5)
+    ref_mn = np.array([[rev(list(d[i, j]), min) for j in range(4)] for i in range(3)])
+    assert max_rel_err(s, ref_s) < TOL[dtype]
+    assert max_rel_err(p, ref_p) < TOL[dtype]
+    assert np.array_equal(to_dec(mx), ref_mx)
+    assert np.array_equal(to_dec(mn), ref_mn)
+
+
+def test_cumulative_grad(dtype):
+    x = random_dw(np.random.default_rng(10), 9, dtype, lo=0.5, hi=2)
+    d = list(to_dec(x))
+    w = jnp.arange(1.0, 10.0, dtype=dtype)
+
+    def f(x):
+        return jnp.sum(w * jnp.cumsum(x))
+
+    # d/dx_i sum_j w_j cumsum_j = sum_{j >= i} w_j
+    ref = [sum(range(i + 1, 10)) for i in range(9)]
+    # Inside quaxify the gradient does not depend on x: a plain array.
+    inside = jax.jit(quax.quaxify(jax.grad(f)))(x)
+    assert np.array_equal(np.asarray(inside), ref)
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x).hi))(x)
+    assert isinstance(outside, DoubleWord)
+    assert max_rel_err(outside, ref) < TOL[dtype]
+
+    # cummax: each output's tangent comes from its running maximum.
+    def h(x):
+        return jnp.sum(w * jax.lax.cummax(x))
+
+    g = jax.jit(jax.grad(lambda x: quax.quaxify(h)(x).hi))(x)
+    best = [max(range(j + 1), key=lambda i: d[i]) for j in range(9)]
+    ref = [sum(j + 1 for j in range(9) if best[j] == i) for i in range(9)]
+    assert [int(v) for v in to_dec(g)] == ref
