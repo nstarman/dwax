@@ -296,10 +296,25 @@ def test_erfinv_derivative(dtype):
 def test_half_precision_components(half):
     x = DoubleWord(jnp.asarray(np.linspace(0.3, 0.9, 16), half))
     tol = 64 * _u2(half)
-    assert _erfinv_err(jax.jit(quax.quaxify(erfinv))(x), x) < tol
-    x = DoubleWord(jnp.asarray(np.linspace(0.25, 12, 48), half))
+    y = jax.jit(quax.quaxify(erfinv))(x)
+    assert y.component_dtype == half
+    assert _erfinv_err(y, x) < tol
+    x = DoubleWord(jnp.asarray([-2.6, -1.4, -0.7, *np.linspace(0.25, 12, 48)], half))
     for f, ref in CASES.values():
-        assert _abs_err(jax.jit(quax.quaxify(f))(x), _ref(ref)(x)) < tol
+        y = jax.jit(quax.quaxify(f))(x)
+        assert y.component_dtype == half
+        assert _abs_err(y, _ref(ref)(x)) < tol
+
+
+@pytest.mark.parametrize("half", [jnp.float16, jnp.bfloat16])
+def test_half_precision_erf_keeps_its_components(half):
+    # With `ml_dtypes` 0.5, a constant used to turn bfloat16 into float32.
+    x = DoubleWord(jnp.asarray([0.25, 1.0, 2.0], half))
+    for f in (jax.scipy.special.erf, jax.scipy.special.erfc):
+        assert quax.quaxify(f)(x).component_dtype == half
+
+
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.parametrize(

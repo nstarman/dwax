@@ -649,7 +649,8 @@ def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair, Pair]:
     xh, xl = jnp.where(small, half, xh), jnp.where(small, zero, xl)
     big = xh > lim
     x = fence(P(jnp.where(big, lim, xh), jnp.where(big, zero, xl)))
-    ell = _const((lw, lw * 0), x.hi)
+    # Not ``lw * 0``: older `ml_dtypes` widen that to float32 for bfloat16.
+    ell = _const((lw, np.zeros_like(lw)), x.hi)
     lpx = add(ell, x)
     z = fence(div(sub(ell, x), lpx))
     w = _series(weid, z, (float(lw) - 0.5) / (float(lw) + 0.5))

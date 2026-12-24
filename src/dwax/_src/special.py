@@ -187,6 +187,14 @@ def _stirling(dtype: Any, order: int) -> Any:
 
 
 @functools.cache
+def _pi_words(dtype: Any) -> Any:
+    # Doubled as a decimal: older `ml_dtypes` widen ``2 * bfloat16`` to float32.
+    with localcontext() as ctx:
+        ctx.prec = 80
+        return _words(str(2 * Decimal(_PIO2)), dtype, 2)
+
+
+@functools.cache
 def _half_log_2pi_m1(dtype: Any) -> Any:
     """``(log(2 pi) - 1) / 2``."""
     with localcontext() as ctx:
@@ -306,7 +314,7 @@ def _reflect(a: Pair) -> tuple[Any, Any, Pair, Pair, Pair]:
     # sin and cos of pi g, from an angle of at most pi / 4.
     swap = g.hi > jnp.asarray(0.25, dtype)
     g = _where(swap, sub(_scalar(0.5, g.hi), g), g)
-    pi = tuple(2 * v for v in _words(_PIO2, dtype, 2))
+    pi = _pi_words(dtype)
     s, c = _sincos_reduced(fence(mul(g, _const(pi, g.hi))))
     s, c = _where(swap, c, s), _where(swap, s, c)
     # The common sign (-1)**n is left out: only ratios and |sin| are used.
@@ -356,7 +364,7 @@ def digamma(a: Pair) -> Pair:
     """
     left, pole, w, s, c = _reflect(a)
     right = _digamma_right(w)
-    pi = tuple(2 * v for v in _words(_PIO2, a.hi.dtype, 2))
+    pi = _pi_words(a.hi.dtype)
     safe = _where(left & ~pole, s, _scalar(1.0, s.hi))
     cot = div(mul(c, _const(pi, c.hi)), safe)
     recip = div(_scalar(1.0, w.hi), _where(left, w, _scalar(1.0, w.hi)))
@@ -376,7 +384,7 @@ def trigamma(a: Pair) -> Pair:
     one = _scalar(1.0, w.hi)
     right = _trigamma_right(add(w, one))  # of 1 + w: 1 / w**2 is added below
     r = div(one, _where(w.hi == 0, one, w))
-    pi = tuple(2 * v for v in _words(_PIO2, a.hi.dtype, 2))
+    pi = _pi_words(a.hi.dtype)
     csc = div(_const(pi, s.hi), _where(left & ~pole, s, one))
     out = _where(left, sub(mul(csc, csc), right), add(mul(r, r), right))
     out = _with(pole | (a.hi == 0) | (a.hi == -jnp.inf), jnp.inf, out)
