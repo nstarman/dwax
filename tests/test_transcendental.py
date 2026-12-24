@@ -561,8 +561,17 @@ def test_erf_erfc_derivatives_both_orders(dtype, which):
         assert max_rel_err(g, ref) < FTOL[dtype]
     # Inside quaxify: JAX's own rule, whose 2/sqrt(pi) is rounded to the
     # component dtype, so about u (see the sharp bits in supported.md).
-    inside = jax.jit(quax.quaxify(jax.grad(total)))(x)
-    _, tangent_in = quax.quaxify(lambda x, t: jax.jvp(f, (x,), (t,)))(x, ones)
+    # From JAX 0.12 that rule splits x by its bits, which a DoubleWord refuses.
+    grad_inside = jax.jit(quax.quaxify(jax.grad(total)))
+    jvp_inside = quax.quaxify(lambda x, t: jax.jvp(f, (x,), (t,)))
+    if "bitcast_convert_type" in str(jax.make_jaxpr(jax.grad(f))(1.0)):
+        with pytest.raises(RuntimeError, match="No dwax rule for this primitive"):
+            grad_inside(x)
+        with pytest.raises(RuntimeError, match="No dwax rule for this primitive"):
+            jvp_inside(x, ones)
+        return
+    inside = grad_inside(x)
+    _, tangent_in = jvp_inside(x, ones)
     rough = float(jnp.finfo(dtype).eps)
     for g in (inside, tangent_in):
         assert isinstance(g, DoubleWord)

@@ -69,9 +69,13 @@ but only at the precision of the constant they use; see
 - `jax.grad` of `jnp.expm1` _inside_ `quaxify` uses JAX's own rule, which
   cancels for `x` far below zero. Take the gradient outside `quaxify` for dwax's
   rule.
-- `jax.grad` of `erf` and `erfc` _inside_ `quaxify` uses JAX's own rule, whose
-  `2 / sqrt(pi)` is rounded to the component dtype, so the gradient is good to
-  about `u`. Take the gradient outside `quaxify` for dwax's rule, a few `u²`.
+- `jax.grad` of `erf` and `erfc` _inside_ `quaxify` uses JAX's own rule. From
+  JAX 0.12 that rule splits `x` by its bits, so it raises
+  `RuntimeError: No dwax rule for this primitive`; on earlier versions its
+  `2/sqrt(pi)` is rounded to the component dtype, so that gradient is good to
+  about `u`. Taking the gradient outside,
+  `jax.grad(lambda x: quaxify(f)(x).hi)`, uses dwax's rule on every version and
+  keeps `u²`.
 
 ### `vmap`
 
