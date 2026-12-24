@@ -23,14 +23,11 @@ have runs on it unchanged, through [quax](https://github.com/nstarman/quax).
 
 ## Installation
 
-dwax is not on PyPI yet. Install it from GitHub:
-
 ```bash
-pip install git+https://github.com/nstarman/dwax
+pip install dwax
 ```
 
-dwax needs JAX 0.10.2 or newer, and quax 0.5.0rc1 or newer (from
-`pyproject.toml`).
+dwax needs JAX 0.10.2 or newer, and quax 0.5.0 or newer (from `pyproject.toml`).
 
 ## Quick start
 

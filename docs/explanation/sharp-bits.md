@@ -159,12 +159,19 @@ had a rule; the precision was lost before dwax saw the constant.
 
 ## Cost
 
-A double-word operation is roughly 10 to 40 component operations (TODO(verify):
-counted from which kernels). Measured on XLA:CPU with float32 components,
-against native float64: an elementwise multiply was 2 to 3.5× slower, a division
-about 9×, and a large sum about 24× (the pairwise tree is not fused into one
-loop). TODO(verify): the script, machine and date behind these timings. On a CPU
-with native float64, float32 pairs are therefore a test bed; the point is
+A double-word operation is tens of component operations. Counting the
+floating-point additions, multiplications, divisions and square roots in each
+operation's jaxpr, with the default TwoProduct, an addition is 21, a
+multiplication 44, a square root 65 and a division 161, plus comparisons and bit
+operations.
+
+Measured on XLA:CPU with float32 components against native float64, on arrays of
+a million elements, an elementwise addition or multiplication was 2 to 2.5×
+slower, a division 6 to 7× and a sum about 30× (the pairwise tree is not fused
+into one loop, and the ratio grows with the array: about 90× at ten million).
+Those are the fastest of 15 runs under `jit`, on 4 cores of a 2.1 GHz Intel Xeon
+with JAX 0.12.2 in December 2026; expect other ratios on other machines. On a
+CPU with native float64, float32 pairs are therefore a test bed; the point is
 hardware where float64 is missing or slow, or precision past float64.
 
 ## Kernels are opt-in
