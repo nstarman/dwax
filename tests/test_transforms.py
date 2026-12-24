@@ -204,3 +204,127 @@ def test_max_min_derivatives_follow_the_winner(dtype):
             assert _ints(gx) == ref_x
             assert _ints(gy) == [1 - r for r in ref_x]
         assert _ints(tangent) == ref_x
+
+
+def _plain_start_loops():
+    """Loops that sum `x` from a plain zero, and one that nests two."""
+
+    def add(c, v):
+        return c + v, None
+
+    def nested(x):
+        def outer(c, _):
+            return jax.lax.scan(add, c, x)[0], None
+
+        return jax.lax.scan(outer, 0.0, length=1)[0]
+
+    def swapped(x):  # `a` turns double-word only once `b` has
+        def body(ab, v):
+            a, b = ab
+            return (b, a + v), None
+
+        a, b = jax.lax.scan(body, (0.0, 0.0), x)[0]
+        return a + b
+
+    return {
+        "scan": lambda x: jax.lax.scan(add, jnp.zeros((), x.dtype), x)[0],
+        "scan-ys": lambda x: jax.lax.scan(lambda c, v: (c + v, c + v), 0.0, x)[1][-1],
+        "scan-const": lambda x: jnp.sum(
+            jax.lax.scan(lambda c, _: (c + x, None), jnp.zeros_like(x), length=1)[0]
+        ),
+        "scan-nested": nested,
+        "scan-swapped": swapped,
+        "fori": lambda x: jax.lax.fori_loop(0, x.size, lambda i, c: c + x[i], 0.0),
+        "while": lambda x: jax.lax.while_loop(
+            lambda s: s[0] < x.size, lambda s: (s[0] + 1, s[1] + x[s[0]]), (0, 0.0)
+        )[1],
+    }
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("name", _plain_start_loops())
+def test_loop_carry_that_starts_plain(dtype, name, jit):
+    # The carry is one array going in and two coming out. This gave float32
+    # accuracy, with `hi` and `lo` of different shapes.
+    x = random_dw(np.random.default_rng(30), 6, dtype)
+    f = quax.quaxify(_plain_start_loops()[name])
+    out = (jax.jit(f) if jit else f)(x)
+    assert isinstance(out, DoubleWord)
+    assert out.hi.shape == out.lo.shape == ()
+    assert max_rel_err(out, [sum(to_dec(x))]) < TOL[dtype]
+
+
+def test_loop_carry_widens_with_the_body():
+    # float32 words come back first, float64 words once the other carry has.
+    with jax.enable_x64(True):
+        x = DoubleWord.from_numpy(np.float64(0.1), jnp.float32)
+        y = DoubleWord.from_numpy(np.float64(0.2), jnp.float64)
+
+        out = quax.quaxify(
+            lambda x, y: jax.lax.scan(
+                lambda ab, _: ((x + ab[1], y + 0 * ab[1]), None), (0.0, 0.0), length=3
+            )[0][0]
+        )(x, y)
+        assert out.component_dtype == jnp.float64
+        assert max_rel_err(out, [to_dec(x).item() + to_dec(y).item()]) < 1e-30
+
+
+def test_loop_carry_that_stays_plain():
+    x = random_dw(np.random.default_rng(31), 5, jnp.float32)
+
+    def step(c, v):
+        return (c[0] + 1.0, c[1] + v), None
+
+    count, total = quax.quaxify(lambda x: jax.lax.scan(step, (0.0, 0.0), x)[0])(x)
+    assert isinstance(count, jax.Array)
+    assert count == 5
+    assert isinstance(total, DoubleWord)
+
+
+def test_vmap_of_a_loop_carry_that_starts_plain(dtype):
+    x = random_dw(np.random.default_rng(32), 12, dtype)
+    ref = to_dec(x).reshape(3, 4).sum(axis=1)
+
+    def f(x):
+        return jax.vmap(_plain_start_loops()["scan"])(x.reshape(3, 4))
+
+    assert max_rel_err(quax.quaxify(f)(x), ref) < TOL[dtype]
+    outside = jax.vmap(
+        quax.quaxify(_plain_start_loops()["fori"]),
+        in_axes=dwax.MAPPED,
+        out_axes=dwax.MAPPED,
+        axis_size=3,
+    )(quax.quaxify(lambda x: x.reshape(3, 4))(x))
+    assert max_rel_err(outside, ref) < TOL[dtype]
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_grad_through_a_loop(dtype, jit):
+    # JAX starts the cotangents of a scan from plain zeros.
+    x = random_dw(np.random.default_rng(33), 5, dtype)
+    d = to_dec(x)
+    prod = np.prod(d)
+
+    def product(x):
+        return jax.lax.scan(lambda c, v: (c * v, None), x[0] * 0 + 1, x)[0]
+
+    def squares(x):
+        return jax.lax.scan(lambda c, v: (c + v * v, None), 0.0, x)[0]
+
+    def closed_over(x):
+        return jax.lax.fori_loop(0, 3, lambda i, c: c * x[i], x[4] * 1)
+
+    p3 = d[0] * d[1] * d[2]
+    refs = {
+        product: [prod / v for v in d],
+        squares: [2 * v for v in d],
+        closed_over: [*(d[4] * p3 / v for v in d[:3]), None, p3],
+    }
+    for f, ref in refs.items():
+        g = quax.quaxify(jax.grad(f))
+        out = to_dec((jax.jit(g) if jit else g)(x))
+        for got, want in zip(out, ref, strict=True):
+            if want is None:
+                assert got == 0
+            else:
+                assert abs((got - want) / want) < TOL[dtype]
