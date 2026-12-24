@@ -12,7 +12,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `abs`, `sign`, `maximum`, `minimum`                                                                                |
 | Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                       |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                 |
-| Reductions  | `sum` (pairwise), `mean`, `var`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                      |
+| Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                            |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype` |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                        |
 
@@ -54,7 +54,6 @@ but only at the precision of the constant they use; see
 
 - Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
   exponent, and so on. Each needs its own double-word algorithm.
-- `reduce_max` and `argmax`, so `jnp.max`.
 - `cumsum`.
 - Indexing with arrays (gather and scatter).
 - `jax.checkpoint`.
