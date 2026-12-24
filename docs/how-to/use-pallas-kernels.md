@@ -2,9 +2,13 @@
 
 dwax has Pallas kernels for `dot_general` and `sum`, off by default. You can
 also run dwax arithmetic inside a Pallas kernel of your own. Both are tested on
-CPU through Pallas's interpreter, and lower to Triton and Mosaic TPU, but they
-are not yet tuned for GPU or TPU; check them on your hardware first (see the
-last section).
+CPU through Pallas's interpreter, and lower to Mosaic TPU and, on JAX older than
+0.12.2, to Triton on a GPU. They are not yet tuned for GPU or TPU; check them on
+your hardware first (see the last section).
+
+JAX 0.12.2 removed Pallas's Triton backend, and dwax does not support its
+replacement, Mosaic GPU, yet. On a GPU with JAX 0.12.2 or newer, keep the
+default kernel mode, which does not use Pallas.
 
 ## Turn on dwax's kernels
 
@@ -31,10 +35,10 @@ print(
 )  # 5.186961971048731e-13
 ```
 
-On a GPU or TPU this compiles the kernel; elsewhere it runs it through Pallas's
-interpreter, which is slow and meant for testing. `dwax.set_kernel_mode("auto")`
-goes back to the default, which uses the `jax.numpy` reference implementation
-everywhere for now.
+On a TPU, or a GPU with JAX older than 0.12.2, this compiles the kernel;
+elsewhere it runs it through Pallas's interpreter, which is slow and meant for
+testing. `dwax.set_kernel_mode("auto")` goes back to the default, which uses the
+`jax.numpy` reference implementation everywhere for now.
 
 To use the kernels for one block of code only, use the context manager:
 
@@ -95,7 +99,8 @@ hi, lo = pl.pallas_call(kernel, out_shape=out_shape, interpret=True)(x.hi, x.lo)
 y = dwax.DoubleWord(hi, lo)
 ```
 
-Drop `interpret=True` on a GPU or TPU. Let's check the result against float64:
+Drop `interpret=True` on a TPU, or on a GPU with JAX older than 0.12.2. Let's
+check the result against float64:
 
 ```python
 xn = x.to_numpy()

@@ -36,7 +36,7 @@ GPUs), or where float64 is not enough.
 pip install dwax
 ```
 
-`dwax` needs JAX 0.10.2 or newer and `quax` 0.5.0rc1 or newer (for
+`dwax` needs JAX 0.10.2 or newer and `quax` 0.5.0 or newer (for
 `quax.experimental.hijax` and `quax.register(..., unwrap=)`).
 
 ## Quick start
@@ -72,7 +72,7 @@ comparisons, `sum` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`), and the
 structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
 `concatenate`, `stack`). Any other primitive raises rather than silently
 rounding. The same code lowers inside Pallas kernels (Triton on GPU for float32
-components, Mosaic on TPU). See
+components, on JAX older than 0.12.2; Mosaic on TPU). See
 [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
 relying on it.
 

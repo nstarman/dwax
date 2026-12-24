@@ -768,7 +768,7 @@ requires-dist = [
     { name = "jax", specifier = ">=0.10.2" },
     { name = "jaxtyping", specifier = ">=0.3.3" },
     { name = "plum-dispatch", specifier = ">=2.10" },
-    { name = "quax", specifier = ">=0.5.0rc2" },
+    { name = "quax", specifier = ">=0.5.0" },
 ]
 
 [package.metadata.requires-dev]
@@ -2433,7 +2433,7 @@ wheels = [
 
 [[package]]
 name = "quax"
-version = "0.5.0rc2"
+version = "0.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "equinox" },
@@ -2443,9 +2443,9 @@ dependencies = [
     { name = "packaging" },
     { name = "plum-dispatch" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b4/a0/dbd61e5eac4593e3f2d76b6dd88b002aadccfd5aa9eeb74d168109908939/quax-0.5.0rc2.tar.gz", hash = "sha256:d81a6033db930599a7760fc8d806e7f0a62eb5190a1384b33b414ea4f1fec2eb", size = 541478, upload-time = "2026-12-20T02:03:27.13Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/1a/42/0064488933075f603e3c158fae6c28f95fc45ed346da6b9ccec53b433849/quax-0.5.0.tar.gz", hash = "sha256:dd795ec9f9f0c38eb8127cbb2b361ca47e951b6ca425c1e90b67250aa7eaf5a5", size = 543809, upload-time = "2026-12-24T03:05:21.659Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/69/12/fa0f5e4ce6789ce4fe45526a1d8c22a373554a1c5a2daf131095c9ccbbc4/quax-0.5.0rc2-py3-none-any.whl", hash = "sha256:67c0b20bdaaed35a7f0ae17477348364e004bc7f48390cacb271b148c539dac4", size = 107309, upload-time = "2026-12-20T02:03:25.426Z" },
+    { url = "https://files.pythonhosted.org/packages/42/2c/844446bce4f31fff8c9a612b97b728a3e50c763e3b01961c8767b4e55a96/quax-0.5.0-py3-none-any.whl", hash = "sha256:b0c894e7e3d52aabb5fc88da2dbd4791ff375da6dd02daaa9840e2c55f51e3fa", size = 107448, upload-time = "2026-12-24T03:05:20.434Z" },
 ]
 
 [[package]]
