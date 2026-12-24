@@ -32,6 +32,7 @@ __all__ = (
     "unpack",
 )
 
+import functools
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -313,12 +314,8 @@ class Elementwise(HiPrim):
         super().__init__()
 
     def expand(self, *args: DW) -> DW:
-        op, pairs = self.op, [_pair(a) for a in args]
-        if op in _BINARY:
-            return _dw(_BINARY[op](*pairs))
-        if op == "ipow":
-            return _dw(ops.integer_pow(pairs[0], self.n))
-        return _dw(_UNARY[op](pairs[0]))
+        hi, lo = _expansion(self.op, self.n)(*((a.hi, a.lo) for a in args))
+        return DW(hi, lo)
 
     def _tangent(  # noqa: C901, PLR0911, PLR0912  # one branch per op
         self, primals: Sequence[Any], out: Any, tangents: Sequence[Any]
@@ -398,6 +395,28 @@ class Elementwise(HiPrim):
             _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
         ]
         return elementwise(self.op, *args, n=self.n), DWSpec()
+
+
+@functools.cache
+def _expansion(op: str, n: int) -> Callable[..., tuple[Any, Any]]:
+    """Return the arithmetic of ``Elementwise(op, n)`` on pairs, jitted.
+
+    One trace per operation and operand type, reused by every later use of
+    the same operation: a function of many double-word operations then traces
+    and lowers each distinct one once, not once per use.
+    """
+
+    def dwax_elementwise(*parts: tuple[Any, Any]) -> tuple[Any, Any]:
+        pairs = [_pair(DW(*p)) for p in parts]
+        if op in _BINARY:
+            out = _BINARY[op](*pairs)
+        elif op == "ipow":
+            out = ops.integer_pow(pairs[0], n)
+        else:
+            out = _UNARY[op](pairs[0])
+        return tuple(fence(out))
+
+    return jax.jit(dwax_elementwise)
 
 
 def _ones_like(x: DW) -> DW:
