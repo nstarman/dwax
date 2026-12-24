@@ -23,6 +23,7 @@ from .convert import split_plain as _split_plain
 from .core import DoubleWord
 from .dint import DoubleInt
 from .hitype import DW
+from .scatter import negated, scatter_combine
 
 # `add_any`, used for cotangent accumulation; private, so look it up softly.
 _add_any_p: Any = getattr(
@@ -101,6 +102,16 @@ def div_dw(x: DW, y: DW, /, **_: Any) -> DW:
 @quax.register(lax.pow_p, unwrap=DoubleWord)
 def pow_dw(x: DW, y: DW, /, **_: Any) -> DW:
     return prims.elementwise("pow", x, y)
+
+
+@quax.register(lax.atan2_p, unwrap=DoubleWord)
+def atan2_dw(y: DW, x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("atan2", y, x)
+
+
+@quax.register(lax.rem_p, unwrap=DoubleWord)
+def rem_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("rem", x, y)
 
 
 @quax.register(lax.max_p, unwrap=DoubleWord)
@@ -202,6 +213,77 @@ def cos_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("cos", x)
 
 
+@quax.register(lax.tan_p, unwrap=DoubleWord)
+def tan_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("tan", x)
+
+
+@quax.register(lax.asin_p, unwrap=DoubleWord)
+def asin_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("asin", x)
+
+
+@quax.register(lax.acos_p, unwrap=DoubleWord)
+def acos_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("acos", x)
+
+
+@quax.register(lax.atan_p, unwrap=DoubleWord)
+def atan_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("atan", x)
+
+
+@quax.register(lax.sinh_p, unwrap=DoubleWord)
+def sinh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("sinh", x)
+
+
+@quax.register(lax.cosh_p, unwrap=DoubleWord)
+def cosh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("cosh", x)
+
+
+@quax.register(lax.tanh_p, unwrap=DoubleWord)
+def tanh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("tanh", x)
+
+
+@quax.register(lax.asinh_p, unwrap=DoubleWord)
+def asinh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("asinh", x)
+
+
+@quax.register(lax.acosh_p, unwrap=DoubleWord)
+def acosh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("acosh", x)
+
+
+@quax.register(lax.atanh_p, unwrap=DoubleWord)
+def atanh_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("atanh", x)
+
+
+@quax.register(lax.exp2_p, unwrap=DoubleWord)
+def exp2_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("exp2", x)
+
+
+@quax.register(lax.cbrt_p, unwrap=DoubleWord)
+def cbrt_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("cbrt", x)
+
+
+@quax.register(lax.rsqrt_p, unwrap=DoubleWord)
+def rsqrt_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("rsqrt", x)
+
+
+@quax.register(lax.round_p, unwrap=DoubleWord)
+def round_dw(x: DW, /, *, rounding_method: Any, **_: Any) -> DW:
+    even = rounding_method == lax.RoundingMethod.TO_NEAREST_EVEN
+    return prims.elementwise("round_even" if even else "round_away", x)
+
+
 @quax.register(lax.erf_p, unwrap=DoubleWord)
 def erf_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("erf", x)
@@ -240,6 +322,15 @@ if hasattr(lax, "square_p"):
     @quax.register(lax.square_p, unwrap=DoubleWord)
     def square_dw(x: DW, /, **_: Any) -> DW:
         return prims.mul(x, x)
+
+
+# From JAX 0.12, in its derivatives of `tanh`, `asin`, `acos` and `atanh`.
+_one_minus_square_p: Any = getattr(lax, "one_minus_square_p", None)
+if _one_minus_square_p is not None:
+
+    @quax.register(_one_minus_square_p, unwrap=DoubleWord)
+    def one_minus_square_dw(x: DW, /, **_: Any) -> DW:
+        return prims.one_minus_square(x)
 
 
 @quax.register(lax.integer_pow_p, unwrap=DoubleWord)
@@ -294,6 +385,25 @@ def reduce_max_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
 @quax.register(lax.reduce_min_p, unwrap=DoubleWord)
 def reduce_min_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
     return _reduce_extremum("min", x, tuple(int(a) for a in axes))
+
+
+@quax.register(lax.reduce_prod_p, unwrap=DoubleWord)
+def reduce_prod_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
+    """Product over `axes` by a balanced tree of elementwise products."""
+    one = _lift(jnp.ones((), jax.typeof(x).dtype), jax.typeof(x).dtype)
+    for axis in sorted((int(a) for a in axes), reverse=True):
+        n = jax.typeof(x).shape[axis]
+        while n != 1:
+            if n % 2 or n == 0:  # pad to an even length with a 1
+                ndim = jax.typeof(x).ndim
+                config = tuple((0, int(d == axis), 0) for d in range(ndim))
+                x, n = prims.linear(lax.pad_p, x, one, padding_config=config), n + 1
+                continue
+            c = n // 2
+            a, b = _slice_along(x, axis, 0, c), _slice_along(x, axis, c, n)
+            x, n = prims.mul(a, b), c
+        x = prims.linear(lax.squeeze_p, x, dimensions=(axis,))
+    return x
 
 
 def _arg_extremum(op: str, x: DW, axis: int, index_dtype: Any) -> Array:
@@ -662,94 +772,83 @@ def scatter_array_dw(
     return _scatter_set(x, indices, updates, **params)
 
 
-def _scatter_targets(
-    shape: tuple[int, ...], idx: Any, u_shape: Any, params: Any
+def _scatter_combine(
+    op: str, x: Operand, indices: Any, updates: Operand, params: dict[str, Any]
 ) -> Any:
-    """Flat operand position of each update element, -1 where it is dropped.
-
-    The gather that `jax.lax.scatter_add`'s transpose uses, applied to the
-    positions ``0 .. size - 1`` of the operand.
-    """
-    dn = params["dimension_numbers"]
-    skip = (*dn.inserted_window_dims, *dn.operand_batching_dims)
-    sizes, pos = [], 0
-    for i in range(len(shape)):
-        if i in skip:
-            sizes.append(1)
-        else:
-            sizes.append(u_shape[dn.update_window_dims[pos]])
-            pos += 1
-    gdn = lax.GatherDimensionNumbers(
-        offset_dims=dn.update_window_dims,
-        collapsed_slice_dims=dn.inserted_window_dims,
-        start_index_map=dn.scatter_dims_to_operand_dims,
-        operand_batching_dims=dn.operand_batching_dims,
-        start_indices_batching_dims=dn.scatter_indices_batching_dims,
-    )
-    ids = jnp.arange(math.prod(shape), dtype=jnp.int32).reshape(shape)
-    # A gather clamps every mode but FILL_OR_DROP, while a scatter drops
-    # out-of-bounds updates in every mode but CLIP.
-    clip = lax.GatherScatterMode.CLIP
-    drop = lax.GatherScatterMode.FILL_OR_DROP
-    mode = clip if lax.GatherScatterMode.from_any(params["mode"]) == clip else drop
-    return lax.gather(ids, idx, gdn, tuple(sizes), mode=mode, fill_value=-1)
-
-
-def _scatter_add(x: Operand, indices: Any, updates: Operand, **params: Any) -> Any:
-    idx = _index(indices)
     xd, ud = _scatter_operands(x, updates)
-    zeros = DoubleWord(
-        _lift(jnp.zeros(xd.shape, xd.component_dtype), xd.component_dtype)
-    )
-    if params.get("unique_indices") or ud.size == 0:
-        # Into zeros, each element receives at most one update, so adding is
-        # replacing, per word and exactly (as a plain scatter: scatter-add's
-        # `update_jaxpr` is typed for the dtype presented, not the words').
-        # Then one double-word add.
-        put = {**params, "update_jaxpr": None, "update_consts": ()}
-        z = prims.linear(lax.scatter_p, zeros.leaf, idx, ud.leaf, **put)
-        return DoubleWord(prims.add(xd.leaf, z))
-    # Repeated indices: sort the updates by target and sum each run of equal
-    # targets with a segmented step-doubling scan (Hillis and Steele, "Data
-    # parallel algorithms", Communications of the ACM 29(12), 1986), so each
-    # sum is a tree of double-word adds, about log2(n) u**2. The last element
-    # of each run holds the run's sum; scatter those, now unique.
-    t = _scatter_targets(xd.shape, idx, ud.shape, params).ravel()
-    order = jnp.argsort(t, stable=True)
-    ts = t[order]
-    m, n = ts.size, xd.size
-    last = jnp.append(ts[1:] != ts[:-1], True) & (ts >= 0)
-    where_to = jnp.where(last, ts, n + jnp.arange(m))  # distinct, out of range: dropped
-
-    @quax.quaxify
-    def segment_sums(x: Any, u: Any) -> Any:
-        s = u.ravel().at[order].get(unique_indices=True)
-        d = 1
-        while d < m:
-            same = jnp.concatenate([jnp.zeros(d, bool), ts[d:] == ts[:-d]])
-            shifted = jnp.pad(s[: m - d], (d, 0))
-            s = s + jnp.where(same, shifted, 0)
-            d *= 2
-        total = (
-            jnp.zeros(n, s.dtype).at[where_to].set(s, mode="drop", unique_indices=True)
-        )
-        return x + total.reshape(x.shape)
-
-    return segment_sums(xd, ud)
+    dtype = xd.component_dtype
+    init = DoubleWord(_lift(jnp.asarray(_CUMULATIVE[op], dtype), dtype))
+    return scatter_combine(op, xd, _index(indices), ud, init, params)
 
 
 @quax.register(lax.scatter_add_p)
 def scatter_add_dw(
     x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
 ) -> Any:
-    return _scatter_add(x, indices, updates, **params)
+    return _scatter_combine("add", x, indices, updates, params)
 
 
 @quax.register(lax.scatter_add_p)
 def scatter_add_array_dw(
     x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
 ) -> Any:
-    return _scatter_add(x, indices, updates, **params)
+    return _scatter_combine("add", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_sub_p)
+def scatter_sub_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_combine("add", x, indices, negated(updates), params)
+
+
+@quax.register(lax.scatter_sub_p)
+def scatter_sub_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_combine("add", x, indices, negated(updates), params)
+
+
+@quax.register(lax.scatter_mul_p)
+def scatter_mul_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_combine("mul", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_mul_p)
+def scatter_mul_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_combine("mul", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_max_p)
+def scatter_max_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_combine("max", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_max_p)
+def scatter_max_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_combine("max", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_min_p)
+def scatter_min_dw(
+    x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
+) -> Any:
+    return _scatter_combine("min", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_min_p)
+def scatter_min_array_dw(
+    x: ArrayLike, indices: ArrayLike | DoubleInt, updates: DoubleWord, /, **params: Any
+) -> Any:
+    return _scatter_combine("min", x, indices, updates, params)
 
 
 # ---------------------------------------------------------------------------

@@ -26,6 +26,7 @@ __all__ = (
     "elementwise",
     "linear",
     "matmul",
+    "one_minus_square",
     "pack",
     "reduce_sum",
     "to_float",
@@ -41,7 +42,7 @@ import numpy as np
 from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
-from . import ops, transcendental
+from . import elementary, ops, transcendental
 from .convert import split_plain
 from .eft import two_sum
 from .fence import fence
@@ -284,6 +285,8 @@ _BINARY: dict[str, Callable[[ops.Pair, ops.Pair], ops.Pair]] = {
     "max": ops.maximum,
     "min": ops.minimum,
     "pow": transcendental.pow,
+    "atan2": elementary.atan2,
+    "rem": elementary.rem,
 }
 _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "neg": ops.neg,
@@ -301,7 +304,22 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "erf": transcendental.erf,
     "erfc": transcendental.erfc,
     "erf_deriv": transcendental.erf_deriv,  # 2/sqrt(pi) exp(-x**2): erf's tangent
+    "exp2": transcendental.exp2,
+    "tan": transcendental.tan,
+    "asin": elementary.asin,
+    "acos": elementary.acos,
+    "atan": elementary.atan,
+    "sinh": elementary.sinh,
+    "cosh": elementary.cosh,
+    "tanh": elementary.tanh,
+    "asinh": elementary.asinh,
+    "acosh": elementary.acosh,
+    "atanh": elementary.atanh,
+    "cbrt": elementary.cbrt,
+    "rsqrt": elementary.rsqrt,
     "floor": transcendental.floor,
+    "round_even": elementary.round_even,
+    "round_away": elementary.round_away,
 }
 
 
@@ -343,7 +361,7 @@ class Elementwise(HiPrim):
                 return neg(t[0])
             case "abs":
                 return mul(sign(x), t[0])
-            case "sign" | "floor":
+            case "sign" | "floor" | "round_even" | "round_away":
                 return _zero_like(_ty(x))
             case "exp":
                 return mul(out, t[0])
@@ -367,6 +385,34 @@ class Elementwise(HiPrim):
                 return neg(mul(elementwise("erf_deriv", x), t[0]))
             case "erf_deriv":  # -2x out
                 return mul(neg(mul(add(x, x), out)), t[0])
+            case "exp2":
+                return mul(mul(out, _ln2_like(x)), t[0])
+            case "tan":
+                return mul(add(_ones_like(x), mul(out, out)), t[0])
+            case "asin" | "acos":
+                dt = mul(elementwise("rsqrt", one_minus_square(x)), t[0])
+                return dt if op == "asin" else neg(dt)
+            case "atan":
+                return div(t[0], add(_ones_like(x), mul(x, x)))
+            case "sinh":
+                return mul(elementwise("cosh", x), t[0])
+            case "cosh":
+                return mul(elementwise("sinh", x), t[0])
+            case "tanh":  # 1 / cosh(x)**2, not 1 - out**2, which cancels
+                c = elementwise("cosh", x)
+                return div(div(t[0], c), c)
+            case "asinh":
+                r = elementwise("rsqrt", add(_ones_like(x), mul(x, x)))
+                return mul(r, t[0])
+            case "acosh":
+                r = elementwise("rsqrt", neg(one_minus_square(x)))
+                return mul(r, t[0])
+            case "atanh":
+                return div(t[0], one_minus_square(x))
+            case "cbrt":
+                return div(mul(out, t[0]), _scale(x, 3))
+            case "rsqrt":
+                return div(mul(out, t[0]), _scale(x, -2))
             case "sqrt":
                 return div(t[0], add(out, out))
             case "ipow":
@@ -379,6 +425,11 @@ class Elementwise(HiPrim):
             case "pow":
                 dx, dy = _pow_partials(x, primals[1], out)
                 return add(mul(dx, t[0]), mul(dy, t[1]))
+            case "atan2":
+                dx, dy = _atan2_partials(x, primals[1])
+                return add(mul(dx, t[0]), mul(dy, t[1]))
+            case "rem":
+                return sub(t[0], mul(_trunc_quotient(x, primals[1], out), t[1]))
         raise NotImplementedError(op)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
@@ -409,6 +460,11 @@ class Elementwise(HiPrim):
             case "pow":
                 dx, dy = _pow_partials(args[0], args[1], out)
                 return (mul(g, dx), mul(g, dy))
+            case "atan2":
+                dx, dy = _atan2_partials(args[0], args[1])
+                return (mul(g, dx), mul(g, dy))
+            case "rem":
+                return (g, neg(mul(g, _trunc_quotient(args[0], args[1], out))))
             case _:  # unary: linear in its tangent, so transpose = same map
                 return (self._tangent(args, out, [g]),)
 
@@ -433,6 +489,23 @@ def _pow_partials(x: DW, y: DW, out: DW) -> tuple[DW, DW]:
     )
     safe_x = select(compare("eq", x, zero), x, one)
     return dx, mul(out, elementwise("log", safe_x))
+
+
+def _atan2_partials(y: DW, x: DW) -> tuple[DW, DW]:
+    """``(x, -y) / (x**2 + y**2)``, the derivatives of ``atan2(y, x)``."""
+    r2 = add(mul(x, x), mul(y, y))
+    return div(x, r2), neg(div(y, r2))
+
+
+def _trunc_quotient(x: DW, y: DW, r: DW) -> DW:
+    """``trunc(x / y)``, given ``r = rem(x, y)``: an integer to rounding."""
+    return elementwise("round_even", div(sub(x, r), y))
+
+
+def one_minus_square(x: DW) -> DW:
+    """``(1 - x) (1 + x)``: ``1 - x**2`` without cancellation near ``|x| = 1``."""
+    one = _ones_like(x)
+    return mul(sub(one, x), add(one, x))
 
 
 def _ones_like(x: DW) -> DW:

@@ -145,13 +145,13 @@ help for well-scaled data on hardware with no float32.
 
 ## Every function needs an algorithm
 
-`materialise()` raises on purpose, so `jnp.tanh(x)` is an error rather than a
-float32 answer. A double-word function cannot be had by composing component
-functions: each transcendental needs its own algorithm, an argument reduction
-plus a polynomial or a Newton step, as in the QD library, and constants held to
-two or three words. [Algorithms](algorithms.md) describes the ones dwax has, and
-[Supported operations](../reference/supported.md) lists them with their accuracy
-and range.
+`materialise()` raises on purpose, so `jax.scipy.special.gammaln(x)` is an error
+rather than a float32 answer. A double-word function cannot be had by composing
+component functions: each transcendental needs its own algorithm, an argument
+reduction plus a polynomial or a Newton step, as in the QD library, and
+constants held to two or three words. [Algorithms](algorithms.md) describes the
+ones dwax has, and [Supported operations](../reference/supported.md) lists them
+with their accuracy and range.
 
 The same reasoning explains a quieter failure. Some `jax.numpy` functions are
 built from supported primitives and a constant, so they run without raising but
