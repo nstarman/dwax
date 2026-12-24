@@ -64,6 +64,10 @@ y.to_numpy()  # agrees with float64 to ~1e-15 relative
 Gradients come out as `DoubleWord`s in double-word precision, whether `quaxify`
 is inside or outside `jax.grad`.
 
+The arithmetic and comparison operators also work on a `DoubleWord` outside
+`quaxify` (`0.5 * x`, `x + y`, `x < 1`), so a loop body written only with
+operators needs no `quaxify`.
+
 ## What is supported
 
 Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
