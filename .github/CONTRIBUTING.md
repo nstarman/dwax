@@ -18,8 +18,8 @@ specific jobs:
 
 ```console
 $ nox -s lint  # Lint only
-$ nox -s tests  # Python tests
-$ nox -s docs -- serve  # Build and serve the docs
+$ nox -s test  # Python tests
+$ nox -s docs  # Build the docs
 $ nox -s build  # Make an SDist and wheel
 ```
 
@@ -66,10 +66,11 @@ Use pytest to run the unit checks:
 pytest
 ```
 
-The same session also runs the examples in `README.md`, the `docs/` pages and
-the docstrings under `src/`, collected by [Sybil](https://sybil.readthedocs.io)
-(see `conftest.py`). Each ` ```python ` block on a page runs after the blocks
-above it. To skip a block, put `<!-- skip: next -->` before it.
+The same session also runs the examples in `README.md`, the `docs/` and
+`skills/` pages and the docstrings under `src/`, collected by
+[Sybil](https://sybil.readthedocs.io) (see `conftest.py`). Each ` ```python `
+block on a page runs after the blocks above it. To skip a block, put
+`<!-- skip: next -->` before it.
 
 # Coverage
 
@@ -90,7 +91,7 @@ nox -s docs
 You can see a preview with:
 
 ```bash
-nox -s docs -- serve
+uv run zensical serve
 ```
 
 # Pre-commit

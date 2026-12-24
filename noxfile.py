@@ -92,7 +92,7 @@ def pytest(s: nox.Session, /) -> None:
 
 @session(uv_groups=["docs"], reuse_venv=True)
 def docs(s: nox.Session, /) -> None:
-    """Build the docs. Pass "--serve" to serve. Pass "-b linkcheck" to check links."""
+    """Build the docs. To preview them, run ``uv run zensical serve``."""
     s.run("zensical", "build", *s.posargs)
 
 
