@@ -303,6 +303,65 @@ def argmin_dw(x: DW, /, *, axes: tuple[int, ...], index_dtype: Any) -> Array:
     return _arg_extremum("min", x, int(axes[0]), index_dtype)
 
 
+_CUMULATIVE = {  # op -> the identity it pads with
+    "add": 0.0,
+    "mul": 1.0,
+    "max": -math.inf,
+    "min": math.inf,
+}
+
+
+def _cumulative(op: str, x: DW, axis: int, *, reverse: bool) -> DW:
+    """Inclusive scan along `axis`.
+
+    The step-doubling scan of Hillis and Steele, "Data parallel algorithms",
+    Communications of the ACM 29(12), 1986.
+
+    ``ceil(log2(n))`` steps, each combining every element with the one ``d``
+    before it (shifted in by a pad with the identity), ``d = 1, 2, 4, ...``.
+    Each result is a balanced tree over its prefix, so a cumulative sum has
+    the error of a pairwise sum, about ``log2(n) u**2``; max and min are
+    exact. Built from `Linear` slices and pads and `Elementwise` ops, so it
+    differentiates in either order.
+    """
+    ty = jax.typeof(x)
+    n = ty.shape[axis]
+    if reverse:
+        x = prims.linear(lax.rev_p, x, dimensions=(axis,))
+    pv = _lift(jnp.asarray(_CUMULATIVE[op], ty.dtype), ty.dtype)
+    d = 1
+    while d < n:
+        config = tuple((d, 0, 0) if a == axis else (0, 0, 0) for a in range(ty.ndim))
+        shifted = prims.linear(
+            lax.pad_p, _slice_along(x, axis, 0, n - d), pv, padding_config=config
+        )
+        x = prims.elementwise(op, x, shifted)
+        d *= 2
+    if reverse:
+        x = prims.linear(lax.rev_p, x, dimensions=(axis,))
+    return x
+
+
+@quax.register(lax.cumsum_p, unwrap=DoubleWord)
+def cumsum_dw(x: DW, /, *, axis: int, reverse: bool, **_: Any) -> DW:
+    return _cumulative("add", x, axis, reverse=reverse)
+
+
+@quax.register(lax.cumprod_p, unwrap=DoubleWord)
+def cumprod_dw(x: DW, /, *, axis: int, reverse: bool, **_: Any) -> DW:
+    return _cumulative("mul", x, axis, reverse=reverse)
+
+
+@quax.register(lax.cummax_p, unwrap=DoubleWord)
+def cummax_dw(x: DW, /, *, axis: int, reverse: bool, **_: Any) -> DW:
+    return _cumulative("max", x, axis, reverse=reverse)
+
+
+@quax.register(lax.cummin_p, unwrap=DoubleWord)
+def cummin_dw(x: DW, /, *, axis: int, reverse: bool, **_: Any) -> DW:
+    return _cumulative("min", x, axis, reverse=reverse)
+
+
 def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
     """Canonicalise to ``(B, M, K) @ (B, K, N)`` and bind `Matmul`."""
     dtype = _dtype_of(lhs, rhs)
