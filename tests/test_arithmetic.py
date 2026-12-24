@@ -1,4 +1,5 @@
 # Copyright (c) 2026, Nathaniel Starkman.
+import re
 from decimal import Decimal
 
 import jax
@@ -7,6 +8,7 @@ import numpy as np
 import pytest
 import quax
 
+import dwax
 from dwax import DoubleWord
 
 from .conftest import TOL, max_rel_err, random_dw, to_dec
@@ -144,3 +146,31 @@ def test_a_subclass_operand_does_not_set_the_result_type():
     mul = quax.quaxify(lambda x, y: x * y)
     assert type(mul(s, a)) is DoubleWord
     assert type(mul(a, s)) is DoubleWord
+
+
+def test_repeated_operation_is_traced_and_lowered_once():
+    # Each distinct operation (op and operand type) is traced once and lowered
+    # to one function, which every use calls.
+    x = DoubleWord.from_numpy(np.linspace(1.0, 2.0, 16))
+    text = jax.jit(quax.quaxify(lambda x: x * x * x * x)).lower(x).as_text()
+    assert len(re.findall(r"func\.func private @dwax_elementwise\b", text)) == 1
+    assert len(re.findall(r"call @dwax_elementwise\b", text)) == 3
+
+
+@pytest.mark.parametrize(
+    "setting",
+    [{"checks": "none"}, {"accuracy": "sloppy"}, {"two_prod": "veltkamp"}],
+    ids=["checks", "accuracy", "two_prod"],
+)
+def test_cached_operations_follow_the_precision_settings(setting):
+    # The cached expansions are keyed by the settings too: a later block gets
+    # its own trace, and leaving it gets the first one back.
+    x = DoubleWord.from_numpy(np.linspace(1.0, 2.0, 16))
+
+    def lower():  # a new function each time, so only dwax's cache can repeat
+        return jax.jit(quax.quaxify(lambda x: x * x + x)).lower(x).as_text()
+
+    before = lower()
+    with dwax.precision(**setting):
+        assert lower() != before
+    assert lower() == before
