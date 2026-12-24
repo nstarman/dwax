@@ -7,6 +7,7 @@ primitive, and wraps the result back up. Importing this module registers them.
 """
 
 import importlib
+import itertools
 import math
 from typing import Any
 
@@ -370,6 +371,44 @@ if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
         dtype = _dtype_of(*xs)
         leaves = [_lift(x, dtype) for x in xs]
         return DoubleWord(prims.linear(lax.stack_p, *leaves, axis=axis))
+
+
+def _slice_along(x: DW, axis: int, start: int, stop: int) -> DW:
+    shape = jax.typeof(x).shape
+    starts = tuple(start if d == axis else 0 for d in range(len(shape)))
+    limits = tuple(stop if d == axis else n for d, n in enumerate(shape))
+    return prims.linear(
+        lax.slice_p, x, start_indices=starts, limit_indices=limits, strides=None
+    )
+
+
+if hasattr(lax, "split_p"):  # a primitive of its own in newer JAX
+
+    @quax.register(lax.split_p)
+    def split_dw(x: DoubleWord, /, *, sizes: Any, axis: int) -> list[DoubleWord]:
+        # One slice per piece: `Linear` binds single-output primitives only.
+        bounds = [0, *itertools.accumulate(int(s) for s in sizes)]
+        return [
+            DoubleWord(_slice_along(x.leaf, axis, a, b))
+            for a, b in itertools.pairwise(bounds)
+        ]
+
+
+if hasattr(lax, "unstack_p"):  # a primitive of its own in newer JAX
+
+    @quax.register(lax.unstack_p)
+    def unstack_dw(x: DoubleWord, /, *, axis: int) -> list[DoubleWord]:
+        n = jax.typeof(x.leaf).shape[axis]
+        return [
+            DoubleWord(
+                prims.linear(
+                    lax.squeeze_p,
+                    _slice_along(x.leaf, axis, i, i + 1),
+                    dimensions=(axis,),
+                )
+            )
+            for i in range(n)
+        ]
 
 
 @quax.register(lax.pad_p)
