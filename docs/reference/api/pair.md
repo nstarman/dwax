@@ -60,6 +60,8 @@
 
 ::: dwax.pair.exp
 
+::: dwax.pair.exp2
+
 ::: dwax.pair.expm1
 
 ::: dwax.pair.log
@@ -76,13 +78,43 @@
 
 ::: dwax.pair.cos
 
+::: dwax.pair.tan
+
+::: dwax.pair.asin
+
+::: dwax.pair.acos
+
+::: dwax.pair.atan
+
+::: dwax.pair.atan2
+
+::: dwax.pair.sinh
+
+::: dwax.pair.cosh
+
+::: dwax.pair.tanh
+
+::: dwax.pair.asinh
+
+::: dwax.pair.acosh
+
+::: dwax.pair.atanh
+
+::: dwax.pair.cbrt
+
+::: dwax.pair.rsqrt
+
 ::: dwax.pair.erf
 
 ::: dwax.pair.erfc
 
+::: dwax.pair.rem
+
 ::: dwax.pair.floor
 
 ::: dwax.pair.ceil
+
+::: dwax.pair.rint
 
 ## Reductions and products
 

@@ -23,6 +23,7 @@ from jaxtyping import Array, ArrayLike
 from . import intops
 from .dint import DoubleInt, component_of, lift
 from .intops import IPair
+from .scatter import negated, scatter_combine
 
 _add_any_p: Any = getattr(
     importlib.import_module("jax._src.ad_util"), "add_jaxvals_p", None
@@ -616,6 +617,66 @@ def scatter_di(
         jnp.where(take, u.hi.ravel()[at], x.hi),
         jnp.where(take, u.lo.ravel()[at], x.lo),
     )
+
+
+def _scatter_combine(
+    op: str, x: IOperand, indices: IOperand, updates: IOperand, params: Any
+) -> Any:
+    dtype = component_of(x, updates)
+    xd, ud = (DoubleInt(*lift(v, dtype)) for v in (x, updates))
+    p = xd.pair()
+    init = {
+        "add": _scalar(0, p),
+        "mul": _scalar(1, p),
+        "max": _min_value(p),
+        "min": _max_value(p),
+    }[op]
+    return scatter_combine(op, xd, _index(indices), ud, DoubleInt(*init), params)
+
+
+@quax.register(lax.scatter_add_p)
+def scatter_add_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
+    if not _any_dint((x, updates)):
+        return lax.scatter_add_p.bind(x, _index(indices), updates, **params)
+    return _scatter_combine("add", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_sub_p)
+def scatter_sub_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
+    if not _any_dint((x, updates)):
+        return lax.scatter_sub_p.bind(x, _index(indices), updates, **params)
+    return _scatter_combine("add", x, indices, negated(updates), params)
+
+
+@quax.register(lax.scatter_mul_p)
+def scatter_mul_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
+    if not _any_dint((x, updates)):
+        return lax.scatter_mul_p.bind(x, _index(indices), updates, **params)
+    return _scatter_combine("mul", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_max_p)
+def scatter_max_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
+    if not _any_dint((x, updates)):
+        return lax.scatter_max_p.bind(x, _index(indices), updates, **params)
+    return _scatter_combine("max", x, indices, updates, params)
+
+
+@quax.register(lax.scatter_min_p)
+def scatter_min_di(
+    x: IOperand, indices: IOperand, updates: IOperand, /, **params: Any
+) -> Any:
+    if not _any_dint((x, updates)):
+        return lax.scatter_min_p.bind(x, _index(indices), updates, **params)
+    return _scatter_combine("min", x, indices, updates, params)
 
 
 @quax.register(lax.sort_p, precedence=1)

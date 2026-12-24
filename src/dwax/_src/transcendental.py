@@ -16,6 +16,7 @@ generic over the component dtype:
 - ``erf`` and ``erfc``: the Maclaurin series of ``erf`` for ``|x| < 1/2``
   and, above, ``erfc(x) = exp(-x**2) erfcx(x)`` with ``erfcx`` from
   Weideman's rational expansion (see `erfc`).
+- ``tan``: ``sin`` and ``cos`` of one reduced argument, and a division.
 
 ``log`` reduces by the exponent, ``log a = e ln2 + log1p(m - 1)`` with
 ``m`` in ``[sqrt(1/2), sqrt(2))``.
@@ -32,6 +33,7 @@ __all__ = (
     "erf_deriv",
     "erfc",
     "exp",
+    "exp2",
     "expm1",
     "floor",
     "log",
@@ -40,6 +42,7 @@ __all__ = (
     "logistic",
     "pow",
     "sin",
+    "tan",
 )
 
 import functools
@@ -54,7 +57,7 @@ from jax import lax
 
 from .eft import fast_two_sum, split_bits, two_prod, two_sum
 from .fence import fence
-from .ops import P, Pair, _fixup, add, div, mul, neg, sub
+from .ops import P, Pair, _fixup, add, div, mul, neg, sqrt, sub
 
 _LN2 = (
     "0.69314718055994530941723212145817656807550013436025"
@@ -106,6 +109,18 @@ def _scalar(v: float, like: Any) -> Pair:
 
 def _p(dtype: Any) -> int:
     return int(jnp.finfo(dtype).nmant) + 1
+
+
+def _where(mask: Any, x: Pair, y: Pair) -> Pair:
+    return P(jnp.where(mask, x.hi, y.hi), jnp.where(mask, x.lo, y.lo))
+
+
+def _is_tiny(a: Pair) -> Any:
+    """Whether ``|a| < u / 2``: an odd ``a + O(a**3)`` is then `a` to ``u**2``.
+
+    Below it the general formulas would also lose ``lo`` to underflow.
+    """
+    return jnp.abs(a.hi) < jnp.asarray(2.0 ** (-_p(a.hi.dtype) - 1), a.hi.dtype)
 
 
 # `_muladd` needs an exponent range like float32's: not float16's.
@@ -218,25 +233,29 @@ def _ldexp(x: Pair, k: Any) -> Pair:
 def _expm1_parts(a: Pair) -> tuple[Any, Pair]:
     """``(k, s)`` with ``exp(a) = 2**k (1 + s)``."""
     dtype = a.hi.dtype
-    m, degree = _EXP[_p(dtype)]
     ln2 = _words(_LN2, dtype, 3)
     k = jnp.floor(a.hi / jnp.asarray(ln2[0], dtype) + jnp.asarray(0.5, dtype))
-    r = _reduce(a, k, ln2)
+    return k, _expm1_reduced(_reduce(a, k, ln2))
+
+
+def _expm1_reduced(r: Pair) -> Pair:
+    """``exp(r) - 1`` for ``|r| <= ln(2) / 2``."""
+    dtype = r.hi.dtype
+    m, degree = _EXP[_p(dtype)]
     scale = jnp.asarray(2.0**-m, dtype)
     r = P(r.hi * scale, r.lo * scale)
     r = fence(r)
-    bound = float(ln2[0]) * 0.51 * 2.0**-m
+    bound = math.log(2) * 0.51 * 2.0**-m
     s = _series(_inv_factorials(dtype, degree)[1:], r, bound)
     s = fence(_muladd(s, r, split_bits(r.hi)))
     for _ in range(m):  # (1 + s)**2 - 1 = s**2 + 2 s
         s = _muladd(s, s, split_bits(s.hi), P(2 * s.hi, 2 * s.lo))
-    s = fence(s)
-    return k, s
+    return fence(s)
 
 
-def _clamp_k(a: Pair) -> Pair:
+def _clamp_k(a: Pair, factor: float = 0.75) -> Pair:
     """Keep the reduction in range; out-of-range results come from `_fixup`."""
-    big = float(jnp.finfo(a.hi.dtype).maxexp) * 0.75
+    big = float(jnp.finfo(a.hi.dtype).maxexp) * factor
     hi = jnp.clip(a.hi, jnp.asarray(-big, a.hi.dtype), jnp.asarray(big, a.hi.dtype))
     return P(hi, jnp.where(hi == a.hi, a.lo, jnp.zeros_like(a.lo)))
 
@@ -266,6 +285,19 @@ def expm1(a: Pair) -> Pair:
     # The plain result for `_fixup`, from `exp`: Mosaic TPU has no `expm1`.
     naive = jnp.where(a.hi == 0, a.hi, jnp.exp(a.hi) - 1)
     return _fixup(out, naive)
+
+
+def exp2(a: Pair) -> Pair:
+    """``2**a``, as ``2**k exp(r ln 2)`` with ``a = k + r``: exact for integers.
+
+    The reduction is exact, so the error does not grow with ``|a|``.
+    """
+    c = _clamp_k(a, 1.5)  # 2**k is past both ends of the range by then
+    k = jnp.floor(c.hi + jnp.asarray(0.5, c.hi.dtype))
+    r = sub(c, P(k))
+    s = _expm1_reduced(mul(r, _const(_words(_LN2, k.dtype, 2), k)))
+    out = _ldexp(add(s, _scalar(1.0, k)), k)
+    return _fixup(out, jnp.where(jnp.isnan(a.hi), a.hi, out.hi))
 
 
 def logistic(a: Pair) -> Pair:
@@ -369,13 +401,17 @@ def log1p(a: Pair) -> Pair:
     """
     x0 = jnp.log1p(a.hi)
     small = jnp.abs(a.hi) < jnp.asarray(0.5, a.hi.dtype)
-    b = add(_scalar(1.0, a.hi), a)
+    out, b0 = _log_of_1p(a, small, add(_scalar(1.0, a.hi), a), 0)
+    # Near -1 the plain log1p is -inf even where 1 + a > 0, so take log's.
+    return _fixup(out, jnp.where(small, x0, b0))
+
+
+def _log_of_1p(a: Pair, small: Any, b: Pair, shift: Any) -> tuple[Pair, Any]:
+    """``log(1 + a)`` where `small`, else ``log(b 2**shift)``, and ``log(b.hi)``."""
     b0 = jnp.log(b.hi)
     e, y = _log_reduce(b, b0)
-    e = jnp.where(small, 0, e)
-    y = P(jnp.where(small, a.hi, y.hi), jnp.where(small, a.lo, y.lo))
-    # Near -1 the plain log1p is -inf even where 1 + a > 0, so take log's.
-    return _fixup(_add_eln2(e, _log1p_small(fence(y))), jnp.where(small, x0, b0))
+    e = jnp.where(small, 0, e + shift)
+    return _add_eln2(e, _log1p_small(fence(_where(small, a, y)))), b0
 
 
 def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
@@ -393,10 +429,7 @@ def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
     mag = P(jnp.abs(a.hi), jnp.where(a.hi < 0, -a.lo, a.lo))
     out = exp(mul(b, log(mag)))
     whole = (jnp.floor(b.hi) == b.hi) & (jnp.floor(b.lo) == b.lo)
-    two = jnp.asarray(2.0, b.hi.dtype)
-    odd = whole & (
-        jnp.remainder(jnp.remainder(b.hi, two) + jnp.remainder(b.lo, two), two) == 1
-    )
+    odd = whole & _is_odd(b)
     flip = (a.hi < 0) & odd
     out = P(jnp.where(flip, -out.hi, out.hi), jnp.where(flip, -out.lo, out.lo))
     # The plain power settles inf, NaN, zero and negative bases with a
@@ -417,11 +450,8 @@ def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
 def _sin_shifted(a: Pair, shift: int) -> Pair:
     """``sin(a + shift pi/2)``: `sin` for ``shift = 0``, `cos` for 1."""
     dtype = a.hi.dtype
-    pio2 = _words(_PIO2, dtype, 3)
     fin = jnp.isfinite(a.hi)
-    a = P(jnp.where(fin, a.hi, 0), jnp.where(fin, a.lo, 0))
-    k = jnp.floor(a.hi / jnp.asarray(pio2[0], dtype) + jnp.asarray(0.5, dtype))
-    r = fence(_reduce(a, k, pio2))
+    k, r = _reduce_pio2(P(jnp.where(fin, a.hi, 0), jnp.where(fin, a.lo, 0)))
     r2 = fence(_muladd(r, r, split_bits(r.hi)))
     # sin(r) = r S(r**2) or cos(r) = C(r**2), by the quadrant. One series whose
     # coefficients are chosen per element, not both series and then a choice.
@@ -429,11 +459,33 @@ def _sin_shifted(a: Pair, shift: int) -> Pair:
     odd = (q == 1) | (q == 3)
     c = _inv_factorials(dtype, _TRIG[_p(dtype)])
     signed = [w if n % 4 in (0, 1) else (-w[0], -w[1]) for n, w in enumerate(c)]
-    bound = (0.51 * float(pio2[0])) ** 2
+    bound = (0.26 * math.pi) ** 2
     s = _series(signed[1::2], r2, bound, odd, signed[0::2])
     s = mul(s, P(jnp.where(odd, 1, r.hi), jnp.where(odd, 0, r.lo)))
     flip = q >= 2
     return P(jnp.where(flip, -s.hi, s.hi), jnp.where(flip, -s.lo, s.lo))
+
+
+def _sincos_reduced(r: Pair) -> tuple[Pair, Pair]:
+    """``(sin r, cos r)`` for ``|r| <= pi/4``: one series and a square root.
+
+    ``cos r = sqrt(1 - sin(r)**2)`` is well conditioned there, as
+    ``sin(r)**2 <= 1/2``.
+    """
+    dtype = r.hi.dtype
+    r2 = fence(_muladd(r, r, split_bits(r.hi)))
+    c = _inv_factorials(dtype, _TRIG[_p(dtype)])[1::2]
+    signed = [(-w[0], -w[1]) if n % 2 else w for n, w in enumerate(c)]
+    s = fence(mul(_series(signed, r2, (0.26 * math.pi) ** 2), r))
+    return s, fence(sqrt(sub(_scalar(1.0, r.hi), mul(s, s))))
+
+
+def _reduce_pio2(a: Pair) -> tuple[Any, Pair]:
+    """``(k, r)`` with ``a = k pi/2 + r`` and ``|r| <= pi/4``."""
+    dtype = a.hi.dtype
+    pio2 = _words(_PIO2, dtype, 3)
+    k = jnp.floor(a.hi / jnp.asarray(pio2[0], dtype) + jnp.asarray(0.5, dtype))
+    return k, fence(_reduce(a, k, pio2))
 
 
 def _trig_fallback(a: Pair, out: Pair, naive: Any) -> Pair:
@@ -453,6 +505,16 @@ def sin(a: Pair) -> Pair:
 def cos(a: Pair) -> Pair:
     """``cos(a)``. Plain component precision for ``|a| >= 2**(p - 2)``."""
     return _trig_fallback(a, _sin_shifted(a, 1), jnp.cos(a.hi))
+
+
+def tan(a: Pair) -> Pair:
+    """``tan(a)``. Plain component precision for ``|a| >= 2**(p - 2)``."""
+    fin = jnp.isfinite(a.hi)
+    k, r = _reduce_pio2(P(jnp.where(fin, a.hi, 0), jnp.where(fin, a.lo, 0)))
+    s, c = _sincos_reduced(r)
+    odd = jnp.remainder(k, 2) == 1  # tan(r + pi/2) = -cos(r) / sin(r)
+    out = div(_where(odd, neg(c), s), _where(odd, s, c))
+    return _trig_fallback(a, out, jnp.tan(a.hi))
 
 
 # ---------------------------------------------------------------------------
@@ -645,3 +707,9 @@ def floor(a: Pair) -> Pair:
     fin = jnp.isfinite(fh)
     # Keeps floor(-0.0) == -0.0, and lo = 0 for inf and NaN.
     return P(jnp.where(fl == 0, fh, s), jnp.where(fin, e, jnp.zeros_like(e)))
+
+
+def _is_odd(n: Pair) -> Any:
+    """Whether the integer `n` is odd."""
+    two = jnp.asarray(2.0, n.hi.dtype)
+    return jnp.remainder(jnp.remainder(n.hi, two) + jnp.remainder(n.lo, two), two) == 1
