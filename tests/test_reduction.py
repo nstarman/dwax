@@ -5,6 +5,8 @@ import numpy as np
 import pytest
 import quax
 
+from dwax import DoubleWord
+
 from .conftest import TOL, max_rel_err, random_dw, to_dec
 
 
@@ -62,3 +64,53 @@ def test_matmul_operator(dtype):
     d = to_dec(x)
     ref = d.reshape(3, 4) @ d.reshape(4, 3)
     assert max_rel_err(out, ref) < TOL[dtype]
+
+
+@pytest.mark.parametrize("n", [1, 2, 7, 1000, 1025])
+def test_max_min_are_exact(dtype, n):
+    x = random_dw(np.random.default_rng(6), n, dtype, lo=-1, hi=1)
+    d = list(to_dec(x))
+    f = jax.jit(quax.quaxify(lambda x: (jnp.max(x), jnp.min(x))))
+    hi, lo = f(x)
+    assert to_dec(hi)[()] == max(d)
+    assert to_dec(lo)[()] == min(d)
+    i, j = jax.jit(quax.quaxify(lambda x: (jnp.argmax(x), jnp.argmin(x))))(x)
+    assert int(i) == d.index(max(d))
+    assert int(j) == d.index(min(d))
+
+
+def test_max_tells_words_apart(dtype):
+    # Equal hi, different lo: only the low word decides.
+    one = jnp.ones(3, dtype)
+    lo = jnp.asarray([0.0, 1.0, -1.0], dtype) * jnp.finfo(dtype).eps / 4
+    x = DoubleWord.from_parts(one, lo)
+    f = quax.quaxify(lambda x: (jnp.max(x), jnp.argmax(x), jnp.argmin(x)))
+    m, i, j = f(x)
+    assert float(m.lo) == float(lo[1])
+    assert (int(i), int(j)) == (1, 2)
+
+
+def test_max_axes_nan_and_grad(dtype):
+    x = random_dw(np.random.default_rng(7), 60, dtype, lo=-1, hi=1)
+    shape = (3, 4, 5)
+    d = to_dec(x).reshape(shape)
+    out = jax.jit(quax.quaxify(lambda x: jnp.max(x.reshape(shape), axis=(0, 2))))(x)
+    assert np.array_equal(to_dec(out), d.max(axis=(0, 2)))
+    am = quax.quaxify(lambda x: jnp.argmax(x.reshape(shape), axis=1))(x)
+    assert np.array_equal(np.asarray(am), np.argmax(d, axis=1))
+    # NaN propagates, and argmax points at the first NaN, as in jnp.
+    y = quax.quaxify(lambda x: jnp.where(jnp.arange(60) == 3, jnp.nan, x))
+    nan = quax.quaxify(lambda x: (jnp.max(y(x)), jnp.argmax(y(x))))(x)
+    assert np.isnan(float(nan[0].hi))
+    assert int(nan[1]) == 3
+    # The gradient goes to the largest element, in double words either order.
+    k = list(d.ravel()).index(max(d.ravel()))
+    inside = jax.jit(quax.quaxify(jax.grad(lambda x: jnp.max(x) ** 2)))(x)
+    outside = jax.jit(
+        jax.grad(lambda x: quax.quaxify(lambda x: jnp.max(x) ** 2)(x).hi)
+    )(x)
+    for g in (inside, outside):
+        assert isinstance(g, DoubleWord)
+        got = to_dec(g)
+        assert all(v == 0 for i, v in enumerate(got) if i != k)
+        assert abs((got[k] - 2 * d.ravel()[k]) / got[k]) < TOL[dtype]

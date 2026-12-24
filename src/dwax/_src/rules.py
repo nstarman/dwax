@@ -241,6 +241,68 @@ def reduce_sum_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
     return prims.reduce_sum(x, tuple(axes))
 
 
+def _reduce_extremum(op: str, x: DW, axes: tuple[int, ...]) -> DW:
+    """Max or min over `axes` by a balanced tree of the exact elementwise op.
+
+    Exact, NaN-propagating, and differentiable through the elementwise rule
+    (a tie sends the whole tangent to one element, where JAX's own
+    `reduce_max` splits it among the ties).
+    """
+    for axis in sorted(axes, reverse=True):
+        n = jax.typeof(x).shape[axis]
+        if n == 0:  # the identity of max (min): -inf (+inf)
+            ty = jax.typeof(x)
+            shape = tuple(s for d, s in enumerate(ty.shape) if d != axis)
+            fill = jnp.full(shape, -jnp.inf if op == "max" else jnp.inf, ty.dtype)
+            x = _lift(fill, ty.dtype)
+            continue
+        while n > 1:
+            # Halves of ceil(n / 2): for odd n they share the middle element,
+            # which meets itself (no concatenate, whose transpose needs split).
+            c = n - n // 2
+            a, b = _slice_along(x, axis, 0, c), _slice_along(x, axis, n - c, n)
+            x, n = prims.elementwise(op, a, b), c
+        x = prims.linear(lax.squeeze_p, x, dimensions=(axis,))
+    return x
+
+
+@quax.register(lax.reduce_max_p, unwrap=DoubleWord)
+def reduce_max_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
+    return _reduce_extremum("max", x, tuple(int(a) for a in axes))
+
+
+@quax.register(lax.reduce_min_p, unwrap=DoubleWord)
+def reduce_min_dw(x: DW, /, *, axes: tuple[int, ...], **_: Any) -> DW:
+    return _reduce_extremum("min", x, tuple(int(a) for a in axes))
+
+
+def _arg_extremum(op: str, x: DW, axis: int, index_dtype: Any) -> Array:
+    # The first element equal to the extremum, or the first NaN, as jnp does.
+    m = _reduce_extremum(op, x, (axis,))
+    ty = jax.typeof(x)
+    kept = tuple(d for d in range(len(ty.shape)) if d != axis)
+    mb = prims.linear(
+        lax.broadcast_in_dim_p,
+        m,
+        shape=tuple(ty.shape),
+        broadcast_dimensions=kept,
+        sharding=None,
+    )
+    hi, _ = prims.unpack(x)
+    hit = prims.compare("eq", x, mb) | jnp.isnan(hi)
+    return jnp.argmax(hit, axis=axis).astype(index_dtype)
+
+
+@quax.register(lax.argmax_p, unwrap=DoubleWord)
+def argmax_dw(x: DW, /, *, axes: tuple[int, ...], index_dtype: Any) -> Array:
+    return _arg_extremum("max", x, int(axes[0]), index_dtype)
+
+
+@quax.register(lax.argmin_p, unwrap=DoubleWord)
+def argmin_dw(x: DW, /, *, axes: tuple[int, ...], index_dtype: Any) -> Array:
+    return _arg_extremum("min", x, int(axes[0]), index_dtype)
+
+
 def _dot(lhs: Operand, rhs: Operand, dimension_numbers: Any) -> DoubleWord:
     """Canonicalise to ``(B, M, K) @ (B, K, N)`` and bind `Matmul`."""
     dtype = _dtype_of(lhs, rhs)
