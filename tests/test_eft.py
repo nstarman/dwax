@@ -242,3 +242,22 @@ def test_two_prod_algorithm_is_thread_local():
         t.start()
         t.join()
     assert seen == ["split"]
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.bfloat16], ids=["f32", "bf16"])
+def test_two_prod_split_even_precision_is_exact(dtype, jit):
+    # Truncated halves (even p): in the normal range p == fl(a b) and
+    # p + e == a b exactly, across the exponent range.
+    rng = np.random.default_rng(8)
+    n = 20000
+    a = rng.uniform(1, 2, n) * 2.0 ** rng.integers(-60, 60, n)
+    b = rng.uniform(1, 2, n) * rng.choice([-1, 1], n) * 2.0 ** rng.integers(-60, 60, n)
+    a, b = jnp.asarray(a, dtype), jnp.asarray(b, dtype)
+    p, e = (jax.jit(two_prod_split) if jit else two_prod_split)(a, b)
+    a64, b64 = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    ab = a64 * b64  # exact: at most 2 * 24 bits
+    ok = np.abs(ab) >= float(jnp.finfo(dtype).smallest_normal) * 2.0**48
+    np.testing.assert_array_equal(np.asarray(p)[ok], np.asarray(a * b)[ok])
+    got = np.asarray(p, np.float64) - ab + np.asarray(e, np.float64)
+    assert np.all(got[ok] == 0)

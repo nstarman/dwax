@@ -22,7 +22,10 @@ The cost is about 24 flops, plus about 25 compares, selects and power-of-two
 multiplies for the rescaling below (counted in `dwax.eft.two_prod`'s docstring)
 and an error term rounded at most twice (the bound is in
 [Algorithms](algorithms.md#floating-point)). Operands are rescaled by powers of
-two where a partial product would otherwise overflow or flush to zero. The exact
+two where a partial product would otherwise overflow or flush to zero. For an
+even `p` (float32, bfloat16) the halves are truncated instead, which needs no
+overflow rescaling and makes `p + e` exactly `a * b` in the normal range, for
+about 55 operations in all instead of about 75. The exact
 Veltkamp version, which relies on a select trick that is verified on XLA:CPU
 only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
 inside Triton kernels, which contract multiply-adds by default. The choice is

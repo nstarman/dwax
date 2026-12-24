@@ -220,6 +220,12 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     to flush-to-zero, so the bound and normalisation no longer hold there.
     Where the plain product is inf, NaN or zero, ``(fl(a * b), 0)`` is returned.
 
+    For an even ``p`` (float32, bfloat16) the halves are truncated instead of
+    rounded: no half then exceeds its operand, so products near the top of the
+    range need no rescaling, and one scaling rule covers the bottom. That path
+    costs about 55 operations instead of about 75, and in the normal range its
+    ``p + e`` is ``a * b`` exactly.
+
     Examples
     --------
     >>> import jax.numpy as jnp
@@ -232,6 +238,8 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     """
     a, b = jnp.asarray(a), jnp.asarray(b)
     fi = jnp.finfo(a.dtype)
+    if (fi.nmant + 1) % 2 == 0 and 2 * (fi.nmant + 1) <= int(fi.maxexp) - 1:
+        return _two_prod_split_even(a, b)
     k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
     thr_f = float(fi.smallest_normal) * 2.0**k
     thr = jnp.asarray(thr_f, a.dtype)
@@ -263,6 +271,59 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     m, me = two_sum(ah * bl, al * bh)
     p, pe = fast_two_sum(ah * bh, m)
     p, e = fast_two_sum(p, pe + (me + al * bl))
+    p, e = p * post, e * post
+    ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
+    return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))
+
+
+def _split_trunc(a: Any, /) -> tuple[Any, Any]:
+    """Split `a` into its top ``p / 2`` significand bits and the rest (even ``p``).
+
+    Truncated, so ``|hi| <= |a|`` and ``lo`` has the same sign as `a` and
+    fits in the other ``p / 2`` bits.
+    """
+    uint = _UINT[a.dtype.itemsize]
+    nbits = a.dtype.itemsize * 8
+    keep = ((1 << nbits) - 1) ^ ((1 << ((jnp.finfo(a.dtype).nmant + 1) // 2)) - 1)
+    bits = lax.bitcast_convert_type(a, uint) & jnp.asarray(keep, uint)
+    h = lax.bitcast_convert_type(bits, a.dtype)
+    return h, a - h
+
+
+def _two_prod_split_even(a: Array, b: Array) -> tuple[Array, Array]:
+    """`two_prod_split` for an even significand precision ``p`` (float32, bfloat16).
+
+    Truncating splits keep every half at most its operand in magnitude, and of
+    its operand's sign, so no partial product, nor their sum, exceeds
+    ``|a b|``: products near the top of the range need no rescaling. Below,
+    one rule covers both a tiny operand and a tiny product: the smaller operand
+    is scaled up by ``2**k``, and either the larger one down (a tiny operand,
+    the product unchanged) or the result back down (a tiny product).
+    """
+    fi = jnp.finfo(a.dtype)
+    k = 2 * (fi.nmant + 1)
+    thr = jnp.asarray(float(fi.smallest_normal) * 2.0**k, a.dtype)
+    up, down = jnp.asarray(2.0**k, a.dtype), jnp.asarray(2.0**-k, a.dtype)
+    one = jnp.ones_like(a)
+    naive = a * b  # only compared and selected, never added
+    aa, ab = jnp.abs(a), jnp.abs(b)
+    q = jnp.abs(naive)
+    tiny = q < thr
+    need = jnp.minimum(jnp.minimum(aa, ab), q) < thr
+    f_small = jnp.where(need, up, one)
+    f_large = jnp.where(need & ~tiny, down, one)
+    a_small = aa <= ab
+    ah, al = _split_trunc(a * jnp.where(a_small, f_small, f_large))
+    bh, bl = _split_trunc(b * jnp.where(a_small, f_large, f_small))
+    m, me = two_sum(ah * bl, al * bh)
+    p, pe = fast_two_sum(ah * bh, m)
+    # Truncated halves make al * bl up to 2**(2 - p) |a b|, larger than pe:
+    # add it error-free and fold it into p, so that the one rounding left is
+    # of a term below ulp(p).
+    t, te = two_sum(pe, al * bl)
+    p, r = fast_two_sum(p, t)
+    p, e = fast_two_sum(p, r + (te + me))
+    post = jnp.where(tiny, down, one)
     p, e = p * post, e * post
     ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
     return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))
