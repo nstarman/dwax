@@ -44,6 +44,17 @@ class DW(metaclass=_DWMeta):
     def __repr__(self) -> str:
         return f"DW(hi={self.hi}, lo={self.lo})"
 
+    def __hash__(self) -> int:  # pylint: disable=invalid-hash-returned
+        # Unhashable, as an array is. `eqx.filter_jit` gets here: it takes a `DW`
+        # for a static argument, as it is neither an array nor a pytree of them.
+        msg = (
+            "A DoubleWord cannot be hashed, so it cannot be a static argument. "
+            "Equinox's filtered transforms treat it as one outside `quaxify`: "
+            "write `quaxify(eqx.filter_jit(f))`, not `eqx.filter_jit(quaxify(f))`, "
+            "or use `jax.jit`."
+        )
+        raise TypeError(msg)
+
 
 @dataclass(frozen=True)
 class DWSpec(MappingSpec):
@@ -98,6 +109,17 @@ class DWTy(HiType):
 
     def raise_val(self, hi: Any, lo: Any) -> DW:
         """Rebuild a value from its arrays."""
+        # JAX also calls this while tracing, for the placeholder residuals of a
+        # `lax.cond` branch. A `DW` of two tracers would be a constant to that
+        # trace, and the tracers would leak, so bind `pack` where hijax
+        # primitives are allowed (they are not once JAX is lowering).
+        if (
+            isinstance(hi, jax_core.Tracer)
+            and not jax_core.trace_ctx.trace.requires_low
+        ):
+            from .prims import pack  # noqa: PLC0415  # circular
+
+            return pack(hi, lo, normalize=False)
         return DW(hi, lo)
 
     # -- autodiff: a perturbation of a double-word number is one too
@@ -111,8 +133,12 @@ class DWTy(HiType):
 
     def vspace_zero(self) -> DW:
         """Return a zero tangent."""
+        from .prims import pack  # noqa: PLC0415  # circular
+
+        # Not `DW(z, z)`: under a trace that is a value holding two tracers,
+        # which JAX takes for a constant, and the tracers leak.
         z = jnp.zeros(self.shape, self.dtype)
-        return DW(z, z)
+        return pack(z, z, normalize=False)
 
     def vspace_add(self, x: DW, y: DW) -> DW:
         """Accumulate tangents with double-word addition."""

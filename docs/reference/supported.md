@@ -14,7 +14,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                                                                                                                                                                            |
 | Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                                                                                                                                                          |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max` and `.min` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min` |
-| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                                                                                                                                                                                                                                                                                   |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                |
 
 `u` is the unit roundoff of the component dtype.
 
@@ -71,9 +71,10 @@ but only at the precision of the constant they use; see
   and so on. Each needs its own double-word algorithm.
 - `jnp.sort`, and so `jnp.median` and `jnp.quantile`.
 - `.at[].apply`.
-- `jax.checkpoint`.
-- `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.
-- `eqx.filter_jit`: use `jax.jit`.
+- `jax.grad` _inside_ `quaxify` of a `lax.cond` raises
+  `RuntimeError: No dwax rule for this primitive` if a branch has a plain
+  gradient, such as the zeros of an input it does not use. Take the gradient
+  outside `quaxify`.
 - `jax.grad` of `jnp.expm1` _inside_ `quaxify` uses JAX's own rule, which
   cancels for `x` far below zero. Take the gradient outside `quaxify` for dwax's
   rule.
@@ -89,6 +90,41 @@ but only at the precision of the constant they use; see
   about `u`. Taking the gradient outside,
   `jax.grad(lambda x: quaxify(f)(x).hi)`, uses dwax's rule on every version and
   keeps `u²`.
+
+### Transforms
+
+`jax.checkpoint`, `jax.jacfwd`, `jax.jacrev`, `jax.hessian` and `eqx.filter_jit`
+all work inside `quaxify`, as in `quaxify(jax.hessian(f))`. The one exception is
+the gradient of a `checkpoint` around a `scan`, which needs JAX 0.12.2. Outside
+`quaxify`:
+
+| Transform                     | Outside `quaxify`, as in `jax.hessian(quaxify(f))`                                                                                                                         |
+| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `checkpoint`                  | From JAX 0.12.1. Older versions of JAX lose the type of a `DoubleWord` argument                                                                                            |
+| `jacfwd`, `jacrev`, `hessian` | Only of a function that takes and returns plain arrays, with `DoubleWord`s in between, and no `cond` or `scan` over a `DoubleWord`. `jacfwd` and `hessian` need JAX 0.12.2 |
+| `eqx.filter_jit`              | No: Equinox takes a `DoubleWord` for a static argument, and the error says so. Use `jax.jit`, or put `filter_jit` inside                                                   |
+
+JAX starts a derivative from plain ones and zeros. Until these meet a
+`DoubleWord`, arithmetic on them has only component precision. The derivative of
+`jnp.mean(x)` is then `1/n` rounded to a float32, and `jax.jacfwd` of a function
+that starts with `jnp.mean(x)` or `jnp.var(x)` is good to about `u`. Multiply by
+a `DoubleWord` one to keep `u²`, before the function for `jacfwd` and after it
+for `grad` and `jacrev`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+import quax
+
+from dwax import DoubleWord
+
+x = DoubleWord.from_numpy(np.linspace(0.3, 1.7, 6))
+one = DoubleWord.from_numpy(1.0)
+
+g = quax.quaxify(lambda x, one: jax.grad(lambda x: jnp.mean(x) * one)(x))(x, one)
+print(abs(g.to_numpy() - 1 / 6).max() < 1e-15)  # True
+```
 
 ### `vmap`
 

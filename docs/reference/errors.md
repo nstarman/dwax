@@ -150,6 +150,15 @@ shown in angle brackets, as `<mode>`.
 
 ## Errors from JAX
 
+`ValueError: Non-hashable static arguments are not supported. … A DoubleWord cannot be hashed, so it cannot be a static argument. …`
+:   **When.** `eqx.filter_jit` outside `quax.quaxify` is given a `DoubleWord`.
+    **Fix.** Write `quaxify(eqx.filter_jit(f))`, or use `jax.jit`.
+
+`TypeError: Cannot determine dtype of DW(…)`
+:   **When.** `jax.jacfwd`, `jax.jacrev` or `jax.hessian` outside
+    `quax.quaxify` is given a function that takes or returns a `DoubleWord`.
+    **Fix.** Put the transform inside, as in `quaxify(jax.hessian(f))`.
+
 `ValueError: vmap was requested to map its argument along axis 0, which implies that its rank should be at least 1, but is only 0 …`
 :   **When.** `jax.vmap` outside `quax.quaxify` is given a `DoubleWord` with the
     default `in_axes=0`.
