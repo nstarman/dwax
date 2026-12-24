@@ -43,6 +43,7 @@ try:
     from ._src import (
         constructors as _constructors,  # noqa: F401  # registers `from_`
         int_rules as _int_rules,  # noqa: F401  # registers the rules
+        loop_rules as _loop_rules,  # noqa: F401  # registers the loop rules
         rules as _rules,  # noqa: F401  # registers the quax rules
     )
     from ._src.core import DoubleWord
