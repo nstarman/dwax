@@ -182,6 +182,11 @@ def log1p_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("log1p", x)
 
 
+@quax.register(lax.logistic_p, unwrap=DoubleWord)
+def logistic_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("logistic", x)
+
+
 @quax.register(lax.sin_p, unwrap=DoubleWord)
 def sin_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("sin", x)

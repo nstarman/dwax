@@ -23,7 +23,17 @@ Accuracy is a few ``u**2``. ``sin`` and ``cos`` fall back to the plain
 component value for ``|x|`` beyond ``2**(p-2)``.
 """
 
-__all__ = ("cos", "exp", "expm1", "floor", "log", "log1p", "log2", "sin")
+__all__ = (
+    "cos",
+    "exp",
+    "expm1",
+    "floor",
+    "log",
+    "log1p",
+    "log2",
+    "logistic",
+    "sin",
+)
 
 import functools
 from decimal import Decimal, localcontext
@@ -35,7 +45,7 @@ from jax import lax
 
 from .eft import two_prod, two_sum
 from .fence import fence
-from .ops import P, Pair, _fixup, add, mul, neg, sub
+from .ops import P, Pair, _fixup, add, div, mul, neg, sub
 
 _LN2 = (
     "0.69314718055994530941723212145817656807550013436025"
@@ -173,6 +183,24 @@ def expm1(a: Pair) -> Pair:
     # The plain result for `_fixup`, from `exp`: Mosaic TPU has no `expm1`.
     naive = jnp.where(a.hi == 0, a.hi, jnp.exp(a.hi) - 1)
     return _fixup(out, naive)
+
+
+def logistic(a: Pair) -> Pair:
+    """``1 / (1 + exp(-a))``, a few ``u**2``.
+
+    With ``e = exp(-|a|)`` (at most 1, so it cannot overflow), the result is
+    ``1 / (1 + e)`` for ``a >= 0`` and ``e / (1 + e)`` for ``a < 0``: no
+    cancellation on either side, and the relative accuracy of `exp` carries
+    over to results near zero.
+    """
+    neg_a = a.hi < 0
+    m = P(jnp.where(neg_a, a.hi, -a.hi), jnp.where(neg_a, a.lo, -a.lo))
+    e = exp(m)
+    one = _scalar(1.0, a.hi)
+    den = add(one, e)
+    num = P(jnp.where(neg_a, e.hi, one.hi), jnp.where(neg_a, e.lo, one.lo))
+    naive = 1 / (1 + jnp.exp(-a.hi))
+    return _fixup(div(num, den), naive)
 
 
 def _log_step(x0: Any, y: Pair) -> Pair:
