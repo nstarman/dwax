@@ -116,6 +116,25 @@ def test_jvp(dtype):
     assert max_rel_err(tangent, [3 * v * v * w for v, w in zip(dx, dt)]) < TOL[dtype]
 
 
+def test_jvp_of_a_jit_with_a_constant(dtype):
+    # The tangent of a constant is a symbolic zero; JAX makes it a value with
+    # the type's `vspace_zero`, which must be traced, not a `DW` of tracers.
+    rng = np.random.default_rng(16)
+    x, t = random_dw(rng, 9, dtype), random_dw(rng, 9, dtype)
+
+    @jax.jit
+    def f(x):
+        return jnp.tril(x.reshape(3, 3)) * 2.0 + 1.0
+
+    primal, tangent = jax.jvp(quax.quaxify(f), (x,), (t,))
+    dx, dt = to_dec(x).reshape(3, 3), to_dec(t).reshape(3, 3)
+    keep = np.tril(np.ones((3, 3), bool))
+    assert max_rel_err(primal, np.where(keep, 2 * dx + 1, 1)) < TOL[dtype]
+    got = to_dec(tangent)  # exact: 2 t, and 0 above the diagonal
+    assert (got[~keep] == 0).all()
+    assert all(g == 2 * r for g, r in zip(got[keep], dt[keep], strict=True))
+
+
 def test_scan_carry(dtype):
     # A double-word carry, no scanned-over inputs: Horner's rule.
     x = random_dw(np.random.default_rng(7), 16, dtype)

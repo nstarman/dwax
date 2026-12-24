@@ -111,8 +111,12 @@ class DWTy(HiType):
 
     def vspace_zero(self) -> DW:
         """Return a zero tangent."""
+        from .prims import pack  # noqa: PLC0415  # circular
+
+        # Through `pack`, not `DW(z, z)`: under a trace the words are tracers,
+        # and a bare `DW` of tracers is taken for a constant when lowered.
         z = jnp.zeros(self.shape, self.dtype)
-        return DW(z, z)
+        return pack(z, z, normalize=False)
 
     def vspace_add(self, x: DW, y: DW) -> DW:
         """Accumulate tangents with double-word addition."""
