@@ -159,13 +159,17 @@ class DoubleWord(HiValue):
         `x` is converted with NumPy in its own precision (float64, or
         ``np.longdouble`` for float64 components on platforms where that is
         wider), so the split is exact up to that precision.
+
+        Infinities, NaNs and values beyond `dtype`'s range get ``lo = 0``.
         """
         x = np.asarray(x)
         if not np.issubdtype(x.dtype, np.floating):
             x = x.astype(np.float64)
         np_dtype = jnp.dtype(dtype)
-        hi = x.astype(np_dtype)
-        lo = (x - hi.astype(x.dtype)).astype(np_dtype)
+        with np.errstate(over="ignore", invalid="ignore"):
+            hi = x.astype(np_dtype)
+            lo = (x - hi.astype(x.dtype)).astype(np_dtype)
+        lo = np.where(np.isfinite(hi), lo, np.zeros_like(lo))  # inf: not inf - inf
         return cls(jnp.asarray(hi), jnp.asarray(lo))
 
     # ------------------------------------------------------------------
