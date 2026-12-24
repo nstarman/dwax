@@ -11,8 +11,8 @@ generic over the component dtype:
 - ``log`` and ``log1p``: the component-precision value ``x0``, then
   ``x0 + log(1 + y)`` for the small residual ``y = a e**-x0 - 1``, to second
   order.
-- ``sin`` and ``cos``: reduction by ``k pi/2`` (three words), Taylor series on
-  ``|r| <= pi/4``, and the quadrant from ``k mod 4``.
+- ``sin`` and ``cos``: reduction by ``k pi/2`` (three words), then one Taylor
+  series on ``|r| <= pi/4``, of sine or cosine by the quadrant ``k mod 4``.
 - ``erf`` and ``erfc``: the Maclaurin series of ``erf`` for ``|x| < 1/2``
   and, above, ``erfc(x) = exp(-x**2) erfcx(x)`` with ``erfcx`` from
   Weideman's rational expansion (see `erfc`).
@@ -44,14 +44,15 @@ __all__ = (
 
 import functools
 import math
+from collections.abc import Sequence
 from decimal import Decimal, localcontext
-from typing import Any
+from typing import Any, TypeAlias
 
 import jax.numpy as jnp
 import numpy as np
 from jax import lax
 
-from .eft import two_prod, two_sum
+from .eft import fast_two_sum, split_bits, two_prod, two_sum
 from .fence import fence
 from .ops import P, Pair, _fixup, add, div, mul, neg, sub
 
@@ -107,9 +108,86 @@ def _p(dtype: Any) -> int:
     return int(jnp.finfo(dtype).nmant) + 1
 
 
+# `_muladd` needs an exponent range like float32's: not float16's.
+_MIN_LEAN_EXP = -100
+
+# Series steps per XLA fusion. A fence costs compile and run time (on CPU, a
+# conditional and the fusions around it), so not one per step; but a long
+# series in one fusion is a kernel that XLA is slow to compile.
+_FENCE_EVERY = 8
+
+_Words: TypeAlias = Sequence[tuple[Any, Any]]
+
 # Taylor lengths and exp's extra scaling, per significand precision.
 _EXP = {8: (2, 4), 11: (3, 4), 24: (5, 6), 53: (9, 9)}  # p -> (m, degree)
 _TRIG = {8: 7, 11: 9, 24: 17, 53: 29}  # p -> highest odd degree of sin
+
+
+def _muladd(s: Pair, x: Pair, xs: tuple[Any, Any], c: Pair | None = None) -> Pair:
+    """``s * x + c`` for the inside of a series; ``xs = split_bits(x.hi)``.
+
+    `mul` then `add` without what a series never needs: no rescaling of the
+    product near the ends of the dtype's range, no non-finite or signed-zero
+    fix-up (the functions apply `_fixup` once, to their result), and one
+    renormalisation instead of three. It is FMA-proof as `two_prod` is: every
+    product that enters an error-free sum is exact. The error is a few
+    ``u**2 (|s x| + |c|)``, plus an absolute one of the order of the smallest
+    normal number where a partial product is flushed to zero.
+    """
+    if jnp.finfo(x.hi.dtype).minexp > _MIN_LEAN_EXP:
+        # float16: partial products of ordinary values do underflow.
+        out = mul(s, x)
+        return out if c is None else add(out, c)
+    (sh, sl), (xh, xl) = split_bits(s.hi), xs
+    m, me = two_sum(sh * xl, sl * xh)
+    p, pe = fast_two_sum(sh * xh, m)
+    e = pe + ((me + sl * xl) + (s.hi * x.lo + s.lo * x.hi))
+    if c is None:
+        return P(*fast_two_sum(p, e))
+    h, he = two_sum(c.hi, p)
+    return P(*fast_two_sum(h, he + (e + c.lo)))
+
+
+def _series(coeffs: _Words, x: Pair, bound: float, *alt: Any) -> Pair:
+    """``sum_n coeffs[n] x**n`` for ``|x| <= bound``, by Horner's rule.
+
+    `coeffs` are double words, lowest order first, and the sum must be of the
+    order of ``coeffs[0]``. The high-order terms, each below ``u / 8`` of that,
+    are summed in component precision: their rounding errors are of the order
+    of ``u**2``. ``alt``, if given, is ``(mask, other)``: where `mask` is true
+    the coefficients are `other`'s (as many, and of like size).
+    """
+    dtype = x.hi.dtype
+    mask, other = alt or (None, coeffs)
+
+    def coeff(n: int) -> Pair:
+        c = _const(coeffs[n], x.hi)
+        if mask is None:
+            return c
+        d = _const(other[n], x.hi)
+        return P(jnp.where(mask, d.hi, c.hi), jnp.where(mask, d.lo, c.lo))
+
+    # Terms n, n + 1, ... are below `tol`.
+    tol = 2.0 ** (-_p(dtype) - 3) * abs(float(coeffs[0][0]))
+    last = n = len(coeffs) - 1
+    size = [
+        max(abs(float(c[0])), abs(float(d[0])))
+        for c, d in zip(coeffs, other, strict=True)
+    ]
+    while n > 1 and size[n - 1] * bound ** (n - 1) < tol:
+        n -= 1
+    s = coeff(last)
+    if n < last:
+        top = s.hi
+        for i in range(last - 1, n - 1, -1):
+            top = top * x.hi + coeff(i).hi
+        s = P(top)
+    xs = split_bits(x.hi)
+    for i in range(n - 1, -1, -1):
+        s = _muladd(s, x, xs, coeff(i))
+        if i % _FENCE_EVERY == 0:
+            s = fence(s)
+    return s
 
 
 def _reduce(a: Pair, k: Any, c: tuple[Any, Any, Any]) -> Pair:
@@ -146,16 +224,13 @@ def _expm1_parts(a: Pair) -> tuple[Any, Pair]:
     r = _reduce(a, k, ln2)
     scale = jnp.asarray(2.0**-m, dtype)
     r = P(r.hi * scale, r.lo * scale)
-    coeffs = _inv_factorials(dtype, degree)
-    s = _const(coeffs[degree], r.hi)
-    # Fences inside the series too: one XLA fusion per step (see `fence`).
     r = fence(r)
-    for n in range(degree - 1, 0, -1):
-        s = fence(add(mul(s, r), _const(coeffs[n], r.hi)))
-    s = fence(mul(s, r))
-    two = _scalar(2.0, r.hi)
-    for _ in range(m):
-        s = fence(mul(s, add(s, two)))
+    bound = float(ln2[0]) * 0.51 * 2.0**-m
+    s = _series(_inv_factorials(dtype, degree)[1:], r, bound)
+    s = fence(_muladd(s, r, split_bits(r.hi)))
+    for _ in range(m):  # (1 + s)**2 - 1 = s**2 + 2 s
+        s = _muladd(s, s, split_bits(s.hi), P(2 * s.hi, 2 * s.lo))
+    s = fence(s)
     return k, s
 
 
@@ -229,27 +304,29 @@ def _exponent(x: Any) -> Any:
     return jnp.where(m >= np.sqrt(2.0).astype(dtype), e + 1, e)
 
 
-def _log_parts(a: Pair, x0: Any) -> tuple[Any, Pair]:
-    """``(e, log(m))`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
+def _log_reduce(a: Pair, x0: Any) -> tuple[Any, Pair]:
+    """``(e, m - 1)`` with ``a = m 2**e``, ``m ~ 1``, for finite positive `a`."""
     ok = jnp.isfinite(x0) & (a.hi > 0)
     hi = jnp.where(ok, a.hi, jnp.ones_like(a.hi))
     e = _exponent(hi)
     m = _ldexp(P(hi, jnp.where(ok, a.lo, jnp.zeros_like(a.lo))), -e)
     # m - 1 is exact (Sterbenz), and log1p's small-argument path keeps the
     # relative accuracy of results near zero (a near 1).
-    return e, _log1p_small(fence(sub(m, _scalar(1.0, m.hi))))
+    return e, fence(sub(m, _scalar(1.0, m.hi)))
+
+
+def _add_eln2(e: Any, x: Pair) -> Pair:
+    """``e ln 2 + x`` for integral `e`."""
+    c0, c1, c2 = (np.asarray(w, e.dtype) for w in _words(_LN2, e.dtype, 3))
+    eln2 = add(P(*two_prod(e, c0)), P(*two_prod(e, c1)))  # type: ignore[arg-type]
+    return add(add(eln2, P(e * c2)), x)
 
 
 def log(a: Pair) -> Pair:
     """``log(a)``, as ``e ln 2 + log(m)`` with ``a = m 2**e``, ``m ~ 1``."""
-    dtype = a.hi.dtype
     x0 = jnp.log(a.hi)
-    e, lm = _log_parts(a, x0)
-    ln2 = _words(_LN2, dtype, 3)
-    c0, c1, c2 = (np.asarray(w, dtype) for w in ln2)
-    eln2 = add(P(*two_prod(e, c0)), P(*two_prod(e, c1)))  # type: ignore[arg-type]
-    eln2 = add(eln2, P(e * c2))
-    return _fixup(add(eln2, lm), x0)
+    e, y = _log_reduce(a, x0)
+    return _fixup(_add_eln2(e, _log1p_small(y)), x0)
 
 
 def ln2_words(dtype: Any) -> tuple[Any, Any]:
@@ -268,7 +345,8 @@ def _inv_ln2() -> str:
 def log2(a: Pair) -> Pair:
     """``log2(a)``, as ``e + log(m) / ln 2``: exact for powers of two."""
     x0 = jnp.log2(a.hi)
-    e, lm = _log_parts(a, x0)
+    e, y = _log_reduce(a, x0)
+    lm = _log1p_small(y)
     out = add(P(e), mul(lm, _const(_words(_inv_ln2(), a.hi.dtype, 2), lm.hi)))
     return _fixup(out, x0)
 
@@ -276,27 +354,28 @@ def log2(a: Pair) -> Pair:
 def _log1p_small(a: Pair) -> Pair:
     """``log(1 + a)`` for ``|a| < 1/2``: ``x0 + log(1 + y)``, ``y`` tiny."""
     x0 = jnp.log1p(a.hi)
-    e, em = exp(P(-x0)), expm1(P(-x0))
-    y = fence(add(em, mul(a, e)))
+    # y = (1 + a) exp(-x0) - 1, from one expm1.
+    em = fence(expm1(P(-x0)))
+    y = fence(add(em, mul(a, add(em, _scalar(1.0, x0)))))
     return _log_step(x0, y)
 
 
 def log1p(a: Pair) -> Pair:
     """``log(1 + a)``, accurate for small `a`.
 
-    For ``|a| < 1/2`` the small-argument path; otherwise ``log`` of the double
-    word ``1 + a``, which is exact enough (``1 + a.hi`` is exact near -1).
+    ``e ln 2 + log(1 + y)`` with ``y = a`` and ``e = 0`` for ``|a| < 1/2``, and
+    otherwise ``1 + y = m`` from ``1 + a = m 2**e`` as in `log` (``1 + a`` is
+    exact enough: ``1 + a.hi`` is exact near -1).
     """
     x0 = jnp.log1p(a.hi)
     small = jnp.abs(a.hi) < jnp.asarray(0.5, a.hi.dtype)
-    zero = jnp.zeros_like(a.hi)
-    near = _log1p_small(P(jnp.where(small, a.hi, zero), jnp.where(small, a.lo, zero)))
-    far = log(add(_scalar(1.0, a.hi), a))
-    out = P(jnp.where(small, near.hi, far.hi), jnp.where(small, near.lo, far.lo))
-    # The plain result decides only non-finite and zero cases; near -1 it is
-    # -inf even where 1 + a > 0, so take log's.
-    naive = jnp.where(small, x0, far.hi)
-    return _fixup(out, naive)
+    b = add(_scalar(1.0, a.hi), a)
+    b0 = jnp.log(b.hi)
+    e, y = _log_reduce(b, b0)
+    e = jnp.where(small, 0, e)
+    y = P(jnp.where(small, a.hi, y.hi), jnp.where(small, a.lo, y.lo))
+    # Near -1 the plain log1p is -inf even where 1 + a > 0, so take log's.
+    return _fixup(_add_eln2(e, _log1p_small(fence(y))), jnp.where(small, x0, b0))
 
 
 def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
@@ -335,40 +414,26 @@ def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
     return P(jnp.where(one, 1, out.hi), jnp.where(one, 0, out.lo))
 
 
-def _sincos(a: Pair) -> tuple[Pair, Pair]:
+def _sin_shifted(a: Pair, shift: int) -> Pair:
+    """``sin(a + shift pi/2)``: `sin` for ``shift = 0``, `cos` for 1."""
     dtype = a.hi.dtype
     pio2 = _words(_PIO2, dtype, 3)
     fin = jnp.isfinite(a.hi)
     a = P(jnp.where(fin, a.hi, 0), jnp.where(fin, a.lo, 0))
     k = jnp.floor(a.hi / jnp.asarray(pio2[0], dtype) + jnp.asarray(0.5, dtype))
-    r = _reduce(a, k, pio2)
-    r = fence(r)
-    r2 = fence(mul(r, r))
-    top = _TRIG[_p(dtype)]
-    c = _inv_factorials(dtype, top + 1)
-
-    def term(n: int) -> Pair:
-        w = c[n] if n % 4 in (0, 1) else (-c[n][0], -c[n][1])
-        return _const(w, r.hi)
-
-    ps, pc = term(top), term(top + 1)
-    for n in range(top - 2, 0, -2):
-        ps = fence(add(mul(ps, r2), term(n)))
-    for n in range(top - 1, -1, -2):
-        pc = fence(add(mul(pc, r2), term(n)))
-    s, cc = fence(mul(ps, r)), pc
-    q = jnp.remainder(k, 4)
-
-    def pick(v0: Pair, v1: Pair, v2: Pair, v3: Pair) -> Pair:
-        def sel(f: str) -> Any:
-            parts = [getattr(v, f) for v in (v0, v1, v2, v3)]
-            out = jnp.where(q == 1, parts[1], parts[0])
-            out = jnp.where(q == 2, parts[2], out)
-            return jnp.where(q == 3, parts[3], out)
-
-        return P(sel("hi"), sel("lo"))
-
-    return pick(s, cc, neg(s), neg(cc)), pick(cc, neg(s), neg(cc), s)
+    r = fence(_reduce(a, k, pio2))
+    r2 = fence(_muladd(r, r, split_bits(r.hi)))
+    # sin(r) = r S(r**2) or cos(r) = C(r**2), by the quadrant. One series whose
+    # coefficients are chosen per element, not both series and then a choice.
+    q = jnp.remainder(k + shift, 4)
+    odd = (q == 1) | (q == 3)
+    c = _inv_factorials(dtype, _TRIG[_p(dtype)])
+    signed = [w if n % 4 in (0, 1) else (-w[0], -w[1]) for n, w in enumerate(c)]
+    bound = (0.51 * float(pio2[0])) ** 2
+    s = _series(signed[1::2], r2, bound, odd, signed[0::2])
+    s = mul(s, P(jnp.where(odd, 1, r.hi), jnp.where(odd, 0, r.lo)))
+    flip = q >= 2
+    return P(jnp.where(flip, -s.hi, s.hi), jnp.where(flip, -s.lo, s.lo))
 
 
 def _trig_fallback(a: Pair, out: Pair, naive: Any) -> Pair:
@@ -382,12 +447,12 @@ def _trig_fallback(a: Pair, out: Pair, naive: Any) -> Pair:
 
 def sin(a: Pair) -> Pair:
     """``sin(a)``. Plain component precision for ``|a| >= 2**(p - 2)``."""
-    return _trig_fallback(a, _sincos(a)[0], jnp.sin(a.hi))
+    return _trig_fallback(a, _sin_shifted(a, 0), jnp.sin(a.hi))
 
 
 def cos(a: Pair) -> Pair:
     """``cos(a)``. Plain component precision for ``|a| >= 2**(p - 2)``."""
-    return _trig_fallback(a, _sincos(a)[1], jnp.cos(a.hi))
+    return _trig_fallback(a, _sin_shifted(a, 1), jnp.cos(a.hi))
 
 
 # ---------------------------------------------------------------------------
@@ -514,10 +579,7 @@ def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair]:
     # Maclaurin series on the small arguments (0 elsewhere).
     xs = fence(P(jnp.where(small, a.hi, zero), jnp.where(small, a.lo, zero)))
     t = fence(mul(xs, xs))
-    s = _const(mac[-1], t.hi)
-    for c in mac[-2::-1]:
-        s = fence(add(mul(s, t), _const(c, t.hi)))
-    m = fence(mul(s, xs))
+    m = fence(mul(_series(mac, t, 0.25), xs))
     # Weideman's expansion on |a|, clamped to [1/2, _sq_limit].
     lim = jnp.asarray(_sq_limit(dtype), dtype)
     neg_a = a.hi < 0
@@ -528,9 +590,7 @@ def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair]:
     ell = _const((lw, lw * 0), x.hi)
     lpx = add(ell, x)
     z = fence(div(sub(ell, x), lpx))
-    w = _const(weid[-1], z.hi)
-    for c in weid[-2::-1]:
-        w = fence(add(mul(w, z), _const(c, z.hi)))
+    w = _series(weid, z, (float(lw) - 0.5) / (float(lw) + 0.5))
     w = div(add(div(add(w, w), lpx), _const(rsqpi, z.hi)), lpx)
     return small, m, fence(mul(_exp_neg_sq(x), w))
 

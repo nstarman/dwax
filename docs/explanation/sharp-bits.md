@@ -56,7 +56,9 @@ expands barriers before fusion, so there the fence is a conditional that XLA
 cannot fuse across or simplify away (it branches on whether `hi[0]` is NaN, and
 both branches return the pair unchanged). The CPU fence costs a little: a scalar
 read per operation, and under SPMD sharding on CPU that read is a broadcast of
-one element per operation. Inside Pallas kernels the fence is an identity.
+one element per operation. For the same reason the polynomial series inside
+`exp`, `sin` or `erf` are fenced only every few steps, not after each one.
+Inside Pallas kernels the fence is an identity.
 
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.

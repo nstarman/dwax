@@ -34,14 +34,19 @@ series for `|x| < 1/2`; above that, `erfc(|x|) = exp(-x²) erfcx(|x|)`, with `x�
 carried to about `u³` by TwoProduct so that `exp` loses nothing, and `erfcx`
 from Weideman's rational expansion in `(L - x) / (L + x)`, whose coefficients
 are computed at trace time. `erf` there is `1 - erfc`, and negative `x` uses
-`erfc(-x) = 2 - erfc(x)`, so no branch cancels. Their constants are rounded to
-two or three words at trace time; `log` first reduces by the exponent,
-`log a = e ln 2 + log1p(m - 1)`, and `log2 a = e + log1p(m - 1) / ln 2`, exact
-at powers of two (JAX 0.12 and later bind `log2` as a primitive of its own;
-earlier, `jnp.log2` divides `log` by a rounded `ln 2`). Sums use a balanced tree
-of double-word additions, so error grows like `log2(n) u²`. `dot_general` forms
-exact products in blocks along the contraction, sums each block pairwise, and
-accumulates the blocks in double-word, so memory stays bounded.
+`erfc(-x) = 2 - erfc(x)`, so no branch cancels. The series are summed by
+Horner's rule: the high-order terms, too small for their rounding errors to
+matter, in component precision, and the rest with one fused double-word
+multiply-add per step that leaves out the range and special-value handling of
+the public operations (the function applies that once, to its result). Their
+constants are rounded to two or three words at trace time; `log` first reduces
+by the exponent, `log a = e ln 2 + log1p(m - 1)`, and
+`log2 a = e + log1p(m - 1) / ln 2`, exact at powers of two (JAX 0.12 and later
+bind `log2` as a primitive of its own; earlier, `jnp.log2` divides `log` by a
+rounded `ln 2`). Sums use a balanced tree of double-word additions, so error
+grows like `log2(n) u²`. `dot_general` forms exact products in blocks along the
+contraction, sums each block pairwise, and accumulates the blocks in
+double-word, so memory stays bounded.
 
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the

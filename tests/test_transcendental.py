@@ -15,6 +15,7 @@ import pytest
 import quax
 
 from dwax import DoubleWord, pair
+from dwax._src import transcendental
 from dwax._src.fence import fence
 from dwax._src.ops import Pair
 
@@ -591,3 +592,16 @@ def test_erf_second_derivative(dtype):
     g2 = jax.grad(g1)(x)
     ref = [-2 * d * _erf_deriv_ref("erf", d) for d in to_dec(x)]
     assert max_rel_err(g2, ref) < FTOL[dtype] * 10
+
+
+@pytest.mark.parametrize(
+    ("name", "limit"), [("exp", 1800), ("sin", 1600), ("erf", 7500)]
+)
+def test_series_stay_small(name, limit):
+    # Compile time follows the number of operations. A full double-word `mul`
+    # and `add` (range scaling, special values) with a fence per series step
+    # made these two to three times larger, and composed functions took
+    # seconds to compile on CPU.
+    x = Pair(jnp.ones(3, jnp.float32), jnp.zeros(3, jnp.float32))
+    hlo = jax.jit(getattr(transcendental, name)).lower(x).as_text()
+    assert hlo.count("stablehlo.") < limit
