@@ -87,7 +87,6 @@ but only at the precision of the constant they use; see
   need an SVD.
 - `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.
 - `eqx.filter_jit`: use `jax.jit`.
-- Gradients through `jnp.concatenate`, `jnp.roll` and `lax.dynamic_slice`.
 - `jax.grad` of `jnp.expm1` _inside_ `quaxify` uses JAX's own rule, which
   cancels for `x` far below zero. Take the gradient outside `quaxify` for dwax's
   rule.
