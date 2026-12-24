@@ -191,7 +191,9 @@ Two choices there matter:
   evenly among 128 lanes.
 - Supported operations inside a kernel are those in
   [Supported operations](../reference/supported.md), as far as the Pallas
-  backend has lowerings for the primitives they use.
+  backend has lowerings for the primitives they use. Mosaic GPU has none for the
+  ones that `erfc` and `pow` need, so those two raise there; `integer_pow`
+  works.
 - dwax lowers its own `lax.optimization_barrier` and fusion fence as an identity
   in Triton and Mosaic TPU kernels, so they cost nothing there. `dwax.pair`
   functions use the same two guards. This applies to every kernel in the process
