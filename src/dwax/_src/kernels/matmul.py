@@ -23,8 +23,9 @@ from jaxtyping import Array
 
 from dwax._src import ops
 
+from . import mosaic_gpu
 from ._common import dw_add, dw_mul, pad_to
-from .config import Impl
+from .config import Impl, has_triton
 
 # Block sizes. TPU wants multiples of (8, 128) for float32; these are a
 # conservative default, to be tuned per backend.
@@ -103,6 +104,14 @@ def _pallas_batched(a: ops.Pair, b: ops.Pair, *, interpret: bool) -> ops.Pair:
     return ops.Pair(hi, lo)
 
 
+def _reference(a: ops.Pair, b: ops.Pair) -> ops.Pair:
+    return ops.dot_general(a, b, (((2,), (1,)), ((0,), (0,))))
+
+
+def _mosaic_gpu_batched(a: ops.Pair, b: ops.Pair) -> ops.Pair:
+    return ops.Pair(*jax.vmap(mosaic_gpu.matmul)(a.hi, a.lo, b.hi, b.lo))
+
+
 def batched_matmul(a: ops.Pair, b: ops.Pair, *, impl: Impl) -> ops.Pair:
     """``(B, M, K) @ (B, K, N)`` on component pairs, with implementation `impl`.
 
@@ -110,11 +119,13 @@ def batched_matmul(a: ops.Pair, b: ops.Pair, *, impl: Impl) -> ops.Pair:
     TPU and GPU and the interpreted kernel elsewhere.
     """
     if impl == "reference":
-        return ops.dot_general(a, b, (((2,), (1,)), ((0,), (0,))))
+        return _reference(a, b)
     if impl == "pallas_interpret":
         return _pallas_batched(a, b, interpret=True)
     compiled = functools.partial(_pallas_batched, interpret=False)
     interpreted = functools.partial(_pallas_batched, interpret=True)
+    triton = compiled if has_triton() else _reference
+    cuda = _mosaic_gpu_batched if mosaic_gpu.available() else triton
     return jax.lax.platform_dependent(
-        a, b, tpu=compiled, cuda=compiled, rocm=compiled, default=interpreted
+        a, b, tpu=compiled, cuda=cuda, rocm=triton, default=interpreted
     )

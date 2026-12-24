@@ -89,7 +89,7 @@ def _fixup(out: Pair, naive: jnp.ndarray) -> Pair:
     """
     finite = jnp.isfinite(naive)
     zero = (out.hi == 0) & (naive == 0)
-    keep = finite & ~zero
+    keep = finite & (zero ^ True)
     return P(
         jnp.where(keep, out.hi, naive), jnp.where(keep, out.lo, jnp.zeros_like(naive))
     )

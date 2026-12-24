@@ -455,7 +455,9 @@ def _sin_shifted(a: Pair, shift: int) -> Pair:
     r2 = fence(_muladd(r, r, split_bits(r.hi)))
     # sin(r) = r S(r**2) or cos(r) = C(r**2), by the quadrant. One series whose
     # coefficients are chosen per element, not both series and then a choice.
-    q = jnp.remainder(k + shift, 4)
+    # (k + shift) mod 4, exact. Not `jnp.remainder`: Mosaic GPU cannot lower it.
+    q = k + shift
+    q -= 4 * jnp.floor(q / 4)
     odd = (q == 1) | (q == 3)
     c = _inv_factorials(dtype, _TRIG[_p(dtype)])
     signed = [w if n % 4 in (0, 1) else (-w[0], -w[1]) for n, w in enumerate(c)]

@@ -5,9 +5,10 @@ The `Matmul` and `Sum` hijax primitives pick an implementation when they are
 bound:
 
 - ``"reference"``: plain `jax.numpy`, the same algorithm as the rest of `dwax`.
-- ``"pallas"``: a Pallas kernel, compiled for TPU (Mosaic) or GPU (Triton,
-  which JAX 0.12.2 removed), chosen per platform at lowering time;
-  interpreted on other platforms.
+- ``"pallas"``: a Pallas kernel, compiled for TPU (Mosaic) or NVIDIA GPU
+  (Mosaic GPU), chosen per platform at lowering time; interpreted on other
+  platforms. AMD GPUs use Triton where JAX still has it (before 0.12.1) and
+  the reference implementation after.
 - ``"pallas_interpret"``: the same Pallas kernel run by Pallas's interpreter,
   which works on CPU. This is what the CPU test suite uses.
 
