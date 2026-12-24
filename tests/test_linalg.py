@@ -201,6 +201,87 @@ def test_solve_triangular_and_cho_solve_vectors(dtype):
 
 
 # ---------------------------------------------------------------------------
+# LU, solve, inv, det
+
+
+def _dec_det(a: np.ndarray) -> decimal.Decimal:
+    """Determinant of one Decimal matrix, by exact elimination."""
+    a = a.copy()
+    n = a.shape[-1]
+    det = decimal.Decimal(1)
+    for k in range(n):
+        p = max(range(k, n), key=lambda i: abs(a[i, k]))
+        if a[p, k] == 0:
+            return decimal.Decimal(0)
+        if p != k:
+            a[[k, p]] = a[[p, k]]
+            det = -det
+        det *= a[k, k]
+        for i in range(k + 1, n):
+            f = a[i, k] / a[k, k]
+            a[i, k:] = a[i, k:] - f * a[k, k:]
+    return det
+
+
+@pytest.mark.parametrize("shape", [(1, 1), (3, 3), (6, 6), (4, 6), (6, 4)])
+def test_lu_backward_error(dtype, shape):
+    rng = np.random.default_rng(sum(shape))
+    m, n = shape
+    k = min(m, n)
+    a = _dw(rng.normal(size=(3, m, n)), dtype, rng)
+    packed, pivots, perm = jax.jit(quax.quaxify(lax.linalg.lu))(a)
+    _, ref_piv, ref_perm = lax.linalg.lu(a.hi)
+    np.testing.assert_array_equal(pivots, ref_piv)
+    np.testing.assert_array_equal(perm, ref_perm)
+
+    dp, da = to_dec(packed), to_dec(a)
+    one, zero = decimal.Decimal(1), decimal.Decimal(0)
+    low = np.where(np.tril(np.ones((m, k)), -1) > 0, dp[..., :, :k], zero)
+    low = low + np.eye(m, k, dtype=int).astype(object) * one
+    up = np.where(np.triu(np.ones((k, n))) > 0, dp[..., :k, :], zero)
+    pa = np.take_along_axis(da, np.asarray(perm)[..., None], -2)
+    _assert_backward(pa - _matmul(low, up), _matmul(_abs(low), _abs(up)), k, dtype)
+
+
+def test_solve_inv_det(dtype):
+    rng = np.random.default_rng(12)
+    for n in (3, 6):
+        a = _dw(rng.normal(size=(3, n, n)) + n * np.eye(n), dtype, rng)
+        b = _dw(rng.normal(size=(3, n)), dtype, rng)
+
+        def f(a, b):
+            x = jnp.linalg.solve(a, b[..., None])[..., 0]
+            return x, jnp.linalg.inv(a), jnp.linalg.det(a)
+
+        x, inv, det = jax.jit(quax.quaxify(f))(a, b)
+        da, db, dx, di = to_dec(a), to_dec(b), to_dec(x), to_dec(inv)
+        mv = "...ij,...j->...i"
+        resid = db - np.einsum(mv, da, dx, optimize=False)
+        scale = np.einsum(mv, _abs(da), _abs(dx), optimize=False)
+        _assert_backward(resid, scale, n, dtype)
+        eye = np.eye(n, dtype=int).astype(object) * decimal.Decimal(1)
+        # Each column of inv is a solve against e_j.
+        _assert_backward(eye - _matmul(da, di), _matmul(_abs(da), _abs(di)), n, dtype)
+        for k in range(3):
+            ref = _dec_det(da[k])
+            assert float(abs(to_dec(det)[k] - ref) / abs(ref)) < C * n * n * U2[dtype]
+
+
+def test_lu_singular(dtype):
+    a = np.array(
+        [[[1.0, 2.0, 3.0], [2.0, 4.0, 6.0], [1.0, 0.0, 1.0]], np.zeros((3, 3))]
+    )
+    packed, _, _ = jax.jit(quax.quaxify(lax.linalg.lu))(DoubleWord.from_numpy(a, dtype))
+    np.testing.assert_array_equal(
+        packed.to_numpy(np.float64), np.asarray(lax.linalg.lu(a)[0])
+    )
+    det = jax.jit(quax.quaxify(jnp.linalg.det))(
+        DoubleWord.from_numpy(np.pad(a, ((0, 0), (0, 1), (0, 1))), dtype)
+    )
+    np.testing.assert_array_equal(det.to_numpy(np.float64), [0.0, 0.0])
+
+
+# ---------------------------------------------------------------------------
 # Derivatives, both orders, against JAX's own rules on the hi words
 
 
@@ -254,6 +335,53 @@ def test_triangular_solve_derivatives(dtype, left_side, transpose_a):
     _check_grads(dtype, f, [t, b])
 
 
+def test_lu_derivatives(dtype):
+    a = np.random.default_rng(13).normal(size=(2, 4, 4))
+    _check_grads(dtype, lambda a: lax.linalg.lu(a)[0], [a])
+
+
+def test_solve_inv_det_derivatives(dtype):
+    # `jnp.linalg.solve` is a `custom_linear_solve` and `det` a `custom_jvp`:
+    # their gradients need `jax.grad` inside `quaxify`. `jax.jvp` outside works,
+    # for `solve` when the right-hand side is a DoubleWord too (so not for
+    # `inv`, whose is the identity).
+    rng = np.random.default_rng(14)
+    a = rng.normal(size=(2, 4, 4)) + 4 * np.eye(4)
+    b = rng.normal(size=(2, 4))
+    plain = [jnp.asarray(a, jnp.dtype(dtype)), jnp.asarray(b, jnp.dtype(dtype))]
+    dws = [_dw(p, dtype, rng) for p in plain]
+    plain = [jnp.asarray(d.hi) for d in dws]
+
+    def solve(a, b):
+        return jnp.linalg.solve(a, b[..., None])[..., 0]
+
+    def scalar(a, b):
+        return (
+            jnp.sum(jnp.sin(solve(a, b)))
+            + jnp.sum(jnp.linalg.inv(a) ** 2)
+            + jnp.sum(jnp.linalg.det(a))
+        )
+
+    tol = _ref_tol(dtype)
+    ref = jax.grad(scalar, (0, 1))(*plain)
+    got = quax.quaxify(jax.grad(scalar, (0, 1)))(*dws)
+    for g, r in zip(got, ref, strict=True):
+        np.testing.assert_allclose(g.to_numpy(np.float64), r, rtol=tol, atol=tol)
+
+    tangents = [jnp.asarray(rng.normal(size=p.shape), p.dtype) for p in plain]
+    _, ref_t = jax.jvp(solve, plain, tangents)
+    _, got_t = jax.jvp(quax.quaxify(solve), dws, [DoubleWord(t) for t in tangents])
+    np.testing.assert_allclose(got_t.to_numpy(np.float64), ref_t, rtol=tol, atol=tol)
+    _, ref_t = jax.jvp(jnp.linalg.det, plain[:1], tangents[:1])
+    _, got_t = jax.jvp(quax.quaxify(jnp.linalg.det), dws[:1], [DoubleWord(tangents[0])])
+    np.testing.assert_allclose(got_t.to_numpy(np.float64), ref_t, rtol=tol, atol=tol)
+    _, ref_t = jax.jvp(jnp.linalg.inv, plain[:1], tangents[:1])
+    _, got_t = quax.quaxify(lambda a, t: jax.jvp(jnp.linalg.inv, (a,), (t,)))(
+        dws[0], DoubleWord(tangents[0])
+    )
+    np.testing.assert_allclose(got_t.to_numpy(np.float64), ref_t, rtol=tol, atol=tol)
+
+
 # ---------------------------------------------------------------------------
 # Batching
 
@@ -283,6 +411,23 @@ def test_vmap_cholesky_solve(dtype):
     np.testing.assert_allclose(
         np.moveaxis(half[..., 0], 0, -1), batched[0], rtol=TOL[dtype]
     )
+
+
+def test_vmap_solve(dtype):
+    rng = np.random.default_rng(15)
+    a = _dw(rng.normal(size=(5, 3, 3)) + 3 * np.eye(3), dtype, rng)
+    b = _dw(rng.normal(size=(5, 3)), dtype, rng)
+
+    def f(a, b):
+        return jnp.linalg.solve(a, b[..., None])[..., 0] + jnp.linalg.det(a)[..., None]
+
+    batched = jax.jit(quax.quaxify(f))(a, b).to_numpy(np.float64)
+    inside = quax.quaxify(jax.vmap(f))(a, b).to_numpy(np.float64)
+    outside = jax.vmap(
+        quax.quaxify(f), in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=5
+    )(a, b).to_numpy(np.float64)
+    np.testing.assert_allclose(inside, batched, rtol=TOL[dtype])
+    np.testing.assert_allclose(outside, batched, rtol=TOL[dtype])
 
 
 # ---------------------------------------------------------------------------

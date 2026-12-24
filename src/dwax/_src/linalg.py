@@ -9,7 +9,7 @@ or with the batch. They are meant for small matrices.
 
 Inner products are double-word products summed pairwise, so in the classical
 error analyses (Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd
-ed., SIAM 2002, chapters 8 and 10) the unit roundoff becomes a small multiple
+ed., SIAM 2002, chapters 8 to 10) the unit roundoff becomes a small multiple
 of ``u**2``.
 
 The ``*_tangent`` functions are JAX's own forward-mode formulas for these
@@ -21,12 +21,15 @@ and, transposed by JAX, for `jax.grad`.
 __all__ = (
     "cholesky",
     "cholesky_tangent",
+    "lu",
+    "lu_tangent",
     "triangular_solve",
     "triangular_solve_tangent",
 )
 
 from typing import Any
 
+import jax
 import jax.numpy as jnp
 from jax import lax
 
@@ -188,3 +191,69 @@ def triangular_solve_tangent(
         _triangular_solve_jvp_rule_a(da, x, a, b, **params)
         + lax.linalg.triangular_solve(a, db, **params),
     )
+
+
+# ---------------------------------------------------------------------------
+# LU with partial pivoting
+
+
+def lu(a: Pair) -> tuple[Pair, jax.Array, jax.Array]:
+    """`jax.lax.linalg.lu`: ``P A = L U`` by right-looking elimination.
+
+    Each step picks the pivot of largest ``|hi|`` in the column, swaps the
+    rows (exact), scales the column below by the pivot's reciprocal and
+    subtracts the rank-one update from the trailing block, vectorised over
+    the batch and the block. Returns the packed factors (unit-diagonal ``L``
+    below, ``U`` on and above the diagonal), the pivots and the permutation.
+    A zero pivot leaves its column of ``L`` zero, as LAPACK does.
+    """
+    *batch, m, n = a.shape
+    rows = jnp.arange(m, dtype=jnp.int32)
+    perm = jnp.broadcast_to(rows, (*batch, m))
+    pivots = []
+    for k in range(min(m, n)):
+        p = k + jnp.argmax(jnp.abs(a.hi[..., k:, k]), axis=-1).astype(jnp.int32)
+        pivots.append(p)
+        p = p[..., None]
+        src = jnp.where(rows == k, p, jnp.where(rows == p, k, rows))
+        a = Pair(*(jnp.take_along_axis(w, src[..., None], -2) for w in a))
+        perm = jnp.take_along_axis(perm, src, -1)
+        if k + 1 == m:
+            continue
+        pivot = _at(a, (..., slice(k, k + 1), slice(k, k + 1)))
+        inv = _recip(pivot)
+        inv = Pair(*(jnp.where(pivot.hi == 0, 0, w) for w in inv))
+        col = _at(a, (..., slice(k + 1, None), slice(k, k + 1)))
+        col = fence(ops.mul(col, _to(inv, col.shape)))
+        a = _set(a, (..., slice(k + 1, None), slice(k, k + 1)), col)
+        if k + 1 < n:
+            idx = (..., slice(k + 1, None), slice(k + 1, None))
+            trail = _at(a, idx)
+            row = _at(a, (..., slice(k, k + 1), slice(k + 1, None)))
+            prod = fence(ops.mul(_to(col, trail.shape), _to(row, trail.shape)))
+            a = _set(a, idx, fence(ops.sub(trail, prod)))
+    return a, jnp.stack(pivots, -1), perm
+
+
+def lu_tangent(primals: Any, outs: Any, tangents: Any) -> Any:
+    """JAX's `lu` jvp (de Hoog, Anderssen and Lukas), given the factors.
+
+    The rows of the tangent are permuted with a 0/1 matrix product (exact)
+    rather than a gather.
+    """
+    (a,), (packed, _, permutation), (a_dot,) = primals, outs, tangents
+    m, n = a.shape[-2:]
+    k = min(m, n)
+    dtype = jnp.result_type(float)
+    swap = (permutation[..., :, None] == jnp.arange(m)).astype(dtype)
+    low = jnp.tril(packed[..., :, :k], -1)
+    low = jnp.pad(low, [(0, 0)] * (low.ndim - 1) + [(0, m - k)])
+    low = low + jnp.eye(m, dtype=dtype)
+    u = jnp.triu(packed[..., :k, :])
+    u = jnp.pad(u, [(0, 0)] * (u.ndim - 2) + [(0, n - k), (0, 0)])
+    u = u + jnp.pad(jnp.eye(n - k, dtype=dtype), ((k, 0), (k, 0)))
+    la = lax.linalg.triangular_solve(
+        low, swap @ a_dot, left_side=True, lower=True, unit_diagonal=True
+    )
+    lau = lax.linalg.triangular_solve(u, la, left_side=False, lower=False)
+    return (low @ jnp.tril(lau, -1) + jnp.triu(lau) @ u,)

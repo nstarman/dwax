@@ -124,6 +124,14 @@ class DWTy(HiType):
 
         return add(x, y)
 
+    # -- ``-`` on tracers: quax's `custom_linear_solve` rule (so
+    # `jnp.linalg.solve`) subtracts two tangents' raw values.
+    def _sub(self, x: DW, y: DW) -> DW:
+        """``x - y``."""
+        from .prims import sub  # noqa: PLC0415  # circular
+
+        return sub(x, y)
+
     # -- vmap / scan
     def dec_rank(self, size: int | None, spec: Any) -> "DWTy":
         """Drop the mapped (leading) axis."""

@@ -18,7 +18,7 @@ There are few kinds of primitive:
   covers them all. Their transposes are derived by running JAX's own transpose
   of the array operation on a double-word cotangent, through quax.
 - `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
-- `Linalg`: the `jax.lax.linalg` primitives (Cholesky, triangular solve), by
+- `Linalg`: the `jax.lax.linalg` primitives (Cholesky, triangular solve, LU), by
   the pair algorithms in `dwax._src.linalg`.
 """
 
@@ -35,6 +35,7 @@ __all__ = (
     "unpack",
 )
 
+import functools
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -731,6 +732,7 @@ def matmul(a: DW, b: DW) -> DW:
 # lax primitive -> (pair algorithm, tangent function); see `linalg`.
 _LINALG: dict[Primitive, tuple[Callable[..., Any], Callable[..., Any]]] = {
     jax.lax.linalg.cholesky_p: (linalg.cholesky, linalg.cholesky_tangent),
+    jax.lax.linalg.lu_p: (linalg.lu, linalg.lu_tangent),
     jax.lax.linalg.triangular_solve_p: (
         linalg.triangular_solve,
         linalg.triangular_solve_tangent,
@@ -778,15 +780,10 @@ class Linalg(HiPrim):
         return outs if self._multiple else outs[0]
 
     def _tangent_fn(self) -> Callable[..., Any]:
+        # ``(primals, outs, tangents) -> tangents of the floating outputs``;
+        # `outs` includes the integer ones (LU's permutation).
         _, tangent = _LINALG[self.prim]
-        params = dict(self.prim_params)
-        dw_out = self._dw_out
-
-        def fn(primals: Any, outs: Any, tangents: Any) -> Any:
-            float_outs = tuple(o for o, f in zip(outs, dw_out, strict=True) if f)
-            return tangent(primals, float_outs, tangents, **params)
-
-        return fn
+        return functools.partial(tangent, **dict(self.prim_params))
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
         from quax import quaxify  # noqa: PLC0415

@@ -782,6 +782,12 @@ def cholesky_dw(x: DoubleWord, /, **params: Any) -> DoubleWord:
     return DoubleWord(prims.linalg_bind(lax.linalg.cholesky_p, x.leaf, **params))
 
 
+@quax.register(lax.linalg.lu_p)
+def lu_dw(x: DoubleWord, /) -> list[Any]:
+    packed, pivots, permutation = prims.linalg_bind(lax.linalg.lu_p, x.leaf)
+    return [DoubleWord(packed), pivots, permutation]
+
+
 def _triangular_solve(a: Operand, b: Operand, params: dict[str, Any]) -> DoubleWord:
     dtype = _dtype_of(a, b)
     return DoubleWord(
