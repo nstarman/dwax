@@ -22,12 +22,14 @@ The cost is about 24 flops, plus about 25 compares, selects and power-of-two
 multiplies for the rescaling below (counted in `dwax.eft.two_prod`'s docstring)
 and an error term rounded at most twice (the bound is in
 [Algorithms](algorithms.md#floating-point)). Operands are rescaled by powers of
-two where a partial product would otherwise overflow or flush to zero. The exact
-Veltkamp version, which relies on a select trick that is verified on XLA:CPU
-only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
-inside Triton or Mosaic GPU kernels, which contract multiply-adds by default.
-The choice is part of JAX's cache keys, so jitted functions re-trace when it
-changes.
+two where a partial product would otherwise overflow or flush to zero. For an
+even `p` (float32, bfloat16) the halves are truncated instead, which needs no
+overflow rescaling, for about 55 operations in all instead of about 75. The
+exact Veltkamp version, which relies on a select trick that is verified on
+XLA:CPU only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do
+not use it inside Triton or Mosaic GPU kernels, which contract multiply-adds by
+default. The choice is part of JAX's cache keys, so jitted functions re-trace
+when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
