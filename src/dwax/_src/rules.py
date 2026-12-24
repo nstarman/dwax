@@ -43,20 +43,8 @@ def _dtype_of(*xs: Operand) -> Any:
 
 def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
     """Make a hijax leaf for `x`, cast to `dtype` and broadcast to `shape`."""
-    if isinstance(x, DoubleWord) and x.component_dtype == jnp.dtype(dtype):
-        leaf = x.leaf
-    elif isinstance(x, DoubleWord) and jnp.finfo(x.component_dtype).nmant < (
-        jnp.finfo(dtype).nmant
-    ):  # narrower components: widen (exact) and renormalise
-        hi, lo = prims.unpack(x.leaf)
-        leaf = prims.pack(hi.astype(dtype), lo.astype(dtype), normalize=True)
-    elif isinstance(x, DoubleWord):  # wider components: round to two words
-        hi, lo = prims.unpack(x.leaf)
-        h = hi.astype(dtype)
-        # hi - h is exact in the wide dtype; add lo there, then split again.
-        r = (hi - h.astype(hi.dtype)) + lo
-        r = jnp.where(jnp.isfinite(h), r, jnp.zeros_like(r))  # out of range: +-inf
-        leaf = prims.pack(h, r.astype(dtype), normalize=True)
+    if isinstance(x, DoubleWord):
+        leaf = prims.cast(x.leaf, dtype)
     else:
         hi, lo = _split_plain(x, dtype)
         # Hide the parts from XLA's algebraic simplifier: with a constant
@@ -420,6 +408,10 @@ def dynamic_update_slice_dw(
 # Conversions
 
 
+def _is_half(dtype: Any) -> bool:
+    return jnp.dtype(dtype) in (jnp.dtype(jnp.float16), jnp.dtype(jnp.bfloat16))
+
+
 @quax.register(lax.convert_element_type_p)
 def convert_element_type_dw(
     x: DoubleWord, /, *, new_dtype: Any, **params: Any
@@ -429,10 +421,16 @@ def convert_element_type_dw(
         return x  # `jnp` inserts no-op casts freely; stay a DoubleWord.
     if jnp.dtype(new_dtype) == hi.dtype:  # presented wider: round to hi
         return hi
+    # `jnp.sum`, `jnp.mean` and `jnp.var` of a half-precision array cast it to
+    # float32, reduce, and cast back. Keep the pair through both casts, or the
+    # second one would leave a plain array with `lo` dropped.
+    from_half, to_half = _is_half(hi.dtype), _is_half(new_dtype)
+    if to_half or (from_half and jnp.dtype(new_dtype) == jnp.float32):
+        return DoubleWord(prims.cast(x.leaf, new_dtype))
     if jnp.issubdtype(new_dtype, jnp.floating) and (
         jnp.finfo(new_dtype).nmant > jnp.finfo(hi.dtype).nmant
     ):  # widening: the sum is (nearly) exact in the wider type
-        return hi.astype(new_dtype) + lo.astype(new_dtype)
+        return prims.to_float(x.leaf, new_dtype)
     if jnp.issubdtype(new_dtype, jnp.integer):
         # Truncate hi + lo toward zero. If hi is not an integer, |lo| is too
         # small to cross one; if it is, lo can push the value just below it.

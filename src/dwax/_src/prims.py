@@ -9,6 +9,7 @@ both written in double-word arithmetic), and how to batch (``batch``).
 There are few kinds of primitive:
 
 - `Pack` / `Unpack`: between a `DW` and its two component arrays.
+- `Cast` / `ToFloat`: to other component dtypes, and to a wider plain float.
 - `Elementwise`: the arithmetic (``add``, ``mul``, ``div``, ``sqrt``, ...).
 - `Compare`: the six comparisons, to plain booleans.
 - `Linear`: any `jax.lax` primitive that only moves values around (reshape,
@@ -20,12 +21,14 @@ There are few kinds of primitive:
 """
 
 __all__ = (
+    "cast",
     "compare",
     "elementwise",
     "linear",
     "matmul",
     "pack",
     "reduce_sum",
+    "to_float",
     "unpack",
 )
 
@@ -39,6 +42,7 @@ from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
 from . import ops, transcendental
+from .convert import split_plain
 from .eft import two_sum
 from .fence import fence
 from .hitype import DW, DWSpec, DWTy
@@ -186,6 +190,87 @@ def pack(hi: Any, lo: Any, *, normalize: bool = True) -> DW:
 def unpack(x: DW) -> tuple[Any, Any]:
     """Return the two component arrays of a `DW`."""
     return Unpack(_ty(x))(x)
+
+
+# ---------------------------------------------------------------------------
+# Conversions
+#
+# Primitives of their own, not `unpack`, a cast and `pack`: those two are not
+# each other's transpose (each part of a `Pack` gets the whole cotangent, and
+# `Unpack` adds up what its parts got), so the round trip doubled gradients.
+
+
+class Cast(HiPrim):
+    """A `DW` with its components widened or rounded to ``dtype``."""
+
+    def __init__(self, x_aval: DWTy, dtype: Any) -> None:
+        self.in_avals = (x_aval,)
+        self.out_aval = DWTy(x_aval.shape, dtype)
+        self.params = {"dtype": dtype}
+        super().__init__()
+
+    def expand(self, x: DW) -> DW:
+        old, new = self.in_avals[0].dtype, self.dtype
+        if jnp.finfo(old).nmant < jnp.finfo(new).nmant:  # widen: exact
+            hi, lo = x.hi.astype(new), x.lo.astype(new)
+        else:  # round to two words
+            # Barrier: see `split_plain` on XLA:GPU's excess precision.
+            hi = jax.lax.optimization_barrier(x.hi.astype(new))
+            # x.hi - hi is exact in the wide dtype; add lo there, then split.
+            lo = ((x.hi - hi.astype(old)) + x.lo).astype(new)
+            lo = jnp.where(jnp.isfinite(hi), lo, jnp.zeros_like(lo))
+        s, e = two_sum(hi, lo)
+        # An infinite (out-of-range) value gets lo = 0, not NaN.
+        return DW(s, jnp.where(jnp.isfinite(s), e, jnp.zeros_like(e)))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        return self(*primals), self(instantiate_zeros(tangents[0]))
+
+    def vjp_fwd(self, nzs_in: Any, x: Any) -> Any:
+        return self(x), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        return (cast(instantiate_zeros(g), self.in_avals[0].dtype),)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        return cast(_to_leading(args[0], dims[0], axis_data.size), self.dtype), DWSpec()
+
+
+def cast(x: DW, dtype: Any) -> DW:
+    """Convert the components of a `DW` to `dtype`, keeping both words."""
+    dtype = jnp.dtype(dtype)
+    return x if _ty(x).dtype == dtype else Cast(_ty(x), dtype)(x)
+
+
+class ToFloat(HiPrim):
+    """``hi + lo`` as a plain array of a ``dtype`` wider than the components."""
+
+    def __init__(self, x_aval: DWTy, dtype: Any) -> None:
+        self.in_avals = (x_aval,)
+        self.out_aval = ShapedArray(x_aval.shape, dtype)
+        self.params = {"dtype": dtype}
+        super().__init__()
+
+    def expand(self, x: DW) -> Any:
+        return x.hi.astype(self.dtype) + x.lo.astype(self.dtype)
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        return self(*primals), self(instantiate_zeros(tangents[0]))
+
+    def vjp_fwd(self, nzs_in: Any, x: Any) -> Any:
+        return self(x), None
+
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+        hi, lo = split_plain(instantiate_zeros(g), self.in_avals[0].dtype)
+        return (pack(hi, lo, normalize=False),)
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        return to_float(_to_leading(args[0], dims[0], axis_data.size), self.dtype), 0
+
+
+def to_float(x: DW, dtype: Any) -> Any:
+    """Convert a `DW` to a plain array of a wider float `dtype`."""
+    return ToFloat(_ty(x), jnp.dtype(dtype))(x)
 
 
 # ---------------------------------------------------------------------------
