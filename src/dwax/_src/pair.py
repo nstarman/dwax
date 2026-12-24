@@ -28,6 +28,7 @@ __all__ = (
     "log",
     "log1p",
     "log2",
+    "logistic",
     "lt",
     "matmul",
     "maximum",
@@ -510,6 +511,20 @@ def log2(x: Pair, /) -> Pair:
 
     """
     return _unary(transcendental.log2, x)
+
+
+def logistic(x: Pair, /) -> Pair:
+    """Return the logistic sigmoid ``1 / (1 + exp(-x))``, a few ``u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.logistic(pair.from_float(-30.0))
+    >>> float(pair.to_numpy(x))
+    9.357622968839295e-14
+
+    """
+    return _unary(transcendental.logistic, x)
 
 
 def sin(x: Pair, /) -> Pair:

@@ -51,6 +51,7 @@ REFS = {
     "log1p": lambda d: (1 + d).ln(),
     "sin": lambda d: _sin_cos(d)[0],
     "cos": lambda d: _sin_cos(d)[1],
+    "logistic": lambda d: 1 / (1 + (-d).exp()),
 }
 FUNCS = {
     "exp": jnp.exp,
@@ -59,6 +60,7 @@ FUNCS = {
     "log1p": jnp.log1p,
     "sin": jnp.sin,
     "cos": jnp.cos,
+    "logistic": jax.nn.sigmoid,
 }
 # Ranges that avoid the zeros of each function (relative error is undefined
 # there) but cover argument reduction over several periods / binades.
@@ -69,6 +71,8 @@ RANGES = {
     "log1p": [(1e-6, 1e-3), (0.1, 1e3)],
     "sin": [(0.05, 3.0), (3.3, 6.0), (-3.0, -0.05)],
     "cos": [(-1.5, 1.5), (1.65, 4.6)],
+    # both signs, and far tails where the result is tiny or within u of 1
+    "logistic": [(-3.0, 3.0), (-60.0, -20.0), (20.0, 60.0)],
 }
 
 
@@ -88,7 +92,17 @@ SPECIAL = [math.inf, -math.inf, 1000.0, -1000.0, 0.0, -1.0, math.nan, -0.0, 1e-3
 
 @pytest.mark.parametrize(
     "f",
-    [jnp.exp, jnp.expm1, jnp.log, jnp.log1p, jnp.sin, jnp.cos, jnp.floor, jnp.ceil],
+    [
+        jnp.exp,
+        jnp.expm1,
+        jnp.log,
+        jnp.log1p,
+        jnp.sin,
+        jnp.cos,
+        jnp.floor,
+        jnp.ceil,
+        jax.nn.sigmoid,
+    ],
     ids=lambda f: f.__name__,
 )
 def test_special_values_match_jax(f):
@@ -149,6 +163,7 @@ def test_grad(dtype, name):
         "log1p": lambda v: one / (one + v),
         "sin": lambda v: _sin_cos(v)[1],
         "cos": lambda v: -_sin_cos(v)[0],
+        "logistic": lambda v: (-v).exp() / (1 + (-v).exp()) ** 2,
     }[name]
     ref = np.vectorize(deriv, otypes=[object])(d)
     assert max_rel_err(g, ref) < FTOL[dtype] * 10

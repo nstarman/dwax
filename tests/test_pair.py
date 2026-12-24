@@ -64,6 +64,7 @@ _UNARY = {
     "log1p": (pair.log1p, jnp.log1p),
     "sin": (pair.sin, jnp.sin),
     "cos": (pair.cos, jnp.cos),
+    "logistic": (pair.logistic, jax.nn.sigmoid),
     "floor": (pair.floor, jnp.floor),
     "ceil": (pair.ceil, jnp.ceil),
 }

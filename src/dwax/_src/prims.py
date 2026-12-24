@@ -294,6 +294,7 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "log": transcendental.log,
     "log1p": transcendental.log1p,
     "log2": transcendental.log2,
+    "logistic": transcendental.logistic,
     "sin": transcendental.sin,
     "cos": transcendental.cos,
     "floor": transcendental.floor,
@@ -350,6 +351,8 @@ class Elementwise(HiPrim):
                 return div(t[0], add(x, _ones_like(x)))
             case "log2":  # 1 / (x ln 2)
                 return div(t[0], mul(x, _ln2_like(x)))
+            case "logistic":  # out (1 - out), as out * logistic(-x): no cancellation
+                return mul(mul(out, elementwise("logistic", neg(x))), t[0])
             case "sin":
                 return mul(elementwise("cos", x), t[0])
             case "cos":

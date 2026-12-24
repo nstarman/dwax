@@ -68,6 +68,8 @@
 
 ::: dwax.pair.log2
 
+::: dwax.pair.logistic
+
 ::: dwax.pair.sin
 
 ::: dwax.pair.cos
