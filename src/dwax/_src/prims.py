@@ -18,8 +18,8 @@ There are few kinds of primitive:
   covers them all. Their transposes are derived by running JAX's own transpose
   of the array operation on a double-word cotangent, through quax.
 - `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
-- `Linalg`: the `jax.lax.linalg` primitives (Cholesky, triangular solve), by
-  the pair algorithms in `dwax._src.linalg`.
+- `Linalg`: the `jax.lax.linalg` primitives (Cholesky, triangular solve,
+  symmetric eigendecomposition), by the pair algorithms in `dwax._src.linalg`.
 """
 
 __all__ = (
@@ -731,6 +731,7 @@ def matmul(a: DW, b: DW) -> DW:
 # lax primitive -> (pair algorithm, tangent function); see `linalg`.
 _LINALG: dict[Primitive, tuple[Callable[..., Any], Callable[..., Any]]] = {
     jax.lax.linalg.cholesky_p: (linalg.cholesky, linalg.cholesky_tangent),
+    jax.lax.linalg.eigh_p: (linalg.eigh, linalg.eigh_tangent),
     jax.lax.linalg.triangular_solve_p: (
         linalg.triangular_solve,
         linalg.triangular_solve_tangent,

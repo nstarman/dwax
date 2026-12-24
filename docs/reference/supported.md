@@ -13,7 +13,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos` (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                                              |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                        |
 | Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
-| Linear algebra | `jnp.linalg.cholesky`, `jax.scipy.linalg.solve_triangular`, `cho_solve`, `lax.linalg.triangular_solve` (every side, triangle and transpose; batched), `jnp.linalg.norm` (all but the matrix `ord=2` and `'nuc'`), `jnp.cross`, `jax.scipy.linalg.block_diag`; see [below](#linear-algebra) |
+| Linear algebra | `jnp.linalg.cholesky`, `jax.scipy.linalg.solve_triangular`, `cho_solve`, `lax.linalg.triangular_solve` (every side, triangle and transpose; batched), `jnp.linalg.eigh`, `eigvalsh`, `lax.linalg.eigh` (with `subset_by_index`), `jnp.linalg.norm` (all but the matrix `ord=2` and `'nuc'`), `jnp.cross`, `jax.scipy.linalg.block_diag`; see [below](#linear-algebra) |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set` and `.at[].add` (scatter; repeated indices are summed as a pairwise tree) |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                               |
 
@@ -55,6 +55,7 @@ and 10) hold with the unit roundoff replaced by a small multiple of `u²`.
 | ---------------- | --------------------------------------------------------------------- | -------- |
 | Cholesky         | `L Lᵀ = A + ΔA`, `\|ΔA\| <= 8 n u² \|L\| \|Lᵀ\|` elementwise           | `<= 3.3 u²` for `n <= 6` |
 | Triangular solve | `op(T) x = b + Δb`, `\|Δb\| <= 8 n u² \|op(T)\| \|x\|` elementwise | `<= 1.8 u²` for `n <= 6` |
+| Eigh             | `\|A V - V Λ\| <= 16 n u² max\|A\|`, `\|Vᵀ V - I\| <= 16 n u²`          | `<= 1.5 n u²` and `<= 4 n u²` for `n <= 6` |
 
 The forward error of the Cholesky factor grows with the condition number
 `κ(A)`, as in any precision: the tests check it is below `8 n κ(A) u²`, and it
@@ -62,6 +63,18 @@ stays below `0.07 κ(A) u²` on random matrices with `κ(A)` up to `1e6`.
 
 A matrix that is not positive definite gives NaNs, as JAX's Cholesky does on
 CPU. Derivatives use JAX's own formulas, in either order.
+
+`eigh` is cyclic Jacobi entirely in double-word arithmetic, which keeps the
+eigenvectors orthogonal to `u²` whatever the spectrum, clusters and repeated
+eigenvalues included. Each rotation takes the angle of `symSchur2` (Golub and
+Van Loan, _Matrix Computations_, 4th ed., 2013) and updates the diagonal as
+Rutishauser does (_Numer. Math._ 9, 1, 1966). The matrix is first scaled by a
+power of two, so no square overflows. Sweeps repeat until every off-diagonal
+`hi` is below `eps²` times the largest entry, at most `6 + ceil(log2 n)` of
+them; random matrices need 5 to 7. The eigenvalues come out ascending, each
+within the backward error of the exact ones (Weyl). The derivative is JAX's
+first-order perturbation formula, so it is infinite for repeated eigenvalues,
+as in JAX, and not defined with `subset_by_index`.
 
 ### Accuracy of the functions
 

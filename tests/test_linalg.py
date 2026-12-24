@@ -330,3 +330,189 @@ def test_norm_cross_block_diag(dtype):
     assert (got[3:, 3:] == dv).all()
     assert all(x == 0 for x in got[:3, 3:].ravel())
     assert all(x == 0 for x in got[3:, :3].ravel())
+
+
+# ---------------------------------------------------------------------------
+# Symmetric eigendecomposition
+
+# Constant in the tested bounds ``C_EIGH * n * u**2 * max|A|``: Jacobi
+# accumulates a few u**2 per rotation into each column (observed: residual
+# below 1.5 n u**2, loss of orthogonality below 4 n u**2).
+C_EIGH = 16
+
+
+def _dec_eigh(a: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Eigenvalues (ascending) and eigenvectors of one Decimal matrix, by Jacobi."""
+    with decimal.localcontext() as ctx:
+        ctx.prec = 80
+        n = a.shape[0]
+        a = a.copy()
+        v = np.eye(n, dtype=int).astype(object) * decimal.Decimal(1)
+        one, tiny = decimal.Decimal(1), decimal.Decimal(10) ** -70
+        for _ in range(50):
+            off = max(
+                (abs(a[p, q]) for p in range(n) for q in range(n) if p != q), default=0
+            )
+            if off < tiny:
+                break
+            for p in range(n - 1):
+                for q in range(p + 1, n):
+                    if a[p, q] == 0:
+                        continue
+                    tau = (a[q, q] - a[p, p]) / (2 * a[p, q])
+                    t = (one if tau >= 0 else -one) / (
+                        abs(tau) + (1 + tau * tau).sqrt()
+                    )
+                    c = 1 / (1 + t * t).sqrt()
+                    s = t * c
+                    rp, rq = a[p].copy(), a[q].copy()
+                    a[p], a[q] = c * rp - s * rq, s * rp + c * rq
+                    cp, cq = a[:, p].copy(), a[:, q].copy()
+                    a[:, p], a[:, q] = c * cp - s * cq, s * cp + c * cq
+                    vp, vq = v[:, p].copy(), v[:, q].copy()
+                    v[:, p], v[:, q] = c * vp - s * vq, s * vp + c * vq
+        w = np.array([a[i, i] for i in range(n)], dtype=object)
+        order = sorted(range(n), key=lambda i: w[i])
+        return w[order], v[:, order]
+
+
+def _spectrum(
+    rng: np.random.Generator, shape: tuple[int, ...], w: np.ndarray
+) -> np.ndarray:
+    """Symmetric matrices ``Q diag(w) Q^T`` with random orthogonal ``Q``."""
+    q, _ = np.linalg.qr(rng.normal(size=(*shape, len(w), len(w))))
+    a = (q * w) @ _mT(q)
+    return (a + _mT(a)) / 2
+
+
+def _eigh_cases(n: int, rng: np.random.Generator) -> dict[str, np.ndarray]:
+    x = rng.normal(size=(4, n, n))
+    ladder = 2.0 + np.arange(n)
+    return {
+        "random": x + _mT(x),
+        "cluster": _spectrum(rng, (4,), np.r_[1.0, 1 + 1e-9, ladder][:n]),
+        "near-degenerate": _spectrum(
+            rng, (4,), np.r_[1.0, 1 + 1e-20, 1 + 2e-20, ladder][:n]
+        ),
+        "degenerate": _spectrum(rng, (4,), np.r_[1.0, 1.0, 1.0, ladder][:n]),
+        "graded": _spectrum(rng, (4,), np.geomspace(1.0, 1e-12, n)),
+    }
+
+
+@pytest.mark.parametrize("n", [1, 3, 6])
+@pytest.mark.parametrize(
+    "kind", ["random", "cluster", "near-degenerate", "degenerate", "graded"]
+)
+def test_eigh_backward_error(dtype, n, kind):
+    rng = np.random.default_rng(20 + n)
+    a = _dw(_eigh_cases(n, rng)[kind], dtype, rng)
+    w, v = jax.jit(quax.quaxify(jnp.linalg.eigh))(a)
+    da, dw_, dv = to_dec(a), to_dec(w), to_dec(v)
+    eye = np.eye(n, dtype=int).astype(object) * decimal.Decimal(1)
+    bound = decimal.Decimal(C_EIGH * n * U2[dtype])
+    for k in range(da.shape[0]):
+        scale = max(abs(x) for x in da[k].ravel())
+        resid = da[k] @ dv[k] - dv[k] * dw_[k][None, :]
+        assert max(abs(x) for x in resid.ravel()) <= bound * scale
+        orth = _mT(dv[k]) @ dv[k] - eye
+        assert max(abs(x) for x in orth.ravel()) <= bound
+        assert list(dw_[k]) == sorted(dw_[k])
+        # Eigenvalues are well conditioned (Weyl): within the backward error.
+        ref_w, _ = _dec_eigh(da[k])
+        assert (
+            max(abs(g - r) for g, r in zip(dw_[k], ref_w, strict=True)) <= bound * scale
+        )
+
+
+def test_eigh_eigenvectors_against_reference(dtype):
+    # Separated eigenvalues: each eigenvector is within about
+    # n u**2 max|A| / gap of the exact one (Davis-Kahan).
+    rng = np.random.default_rng(30)
+    n = 6
+    a = _dw(_spectrum(rng, (3,), np.r_[1.0, 2.0, 3.5, 5.0, 7.0, 9.0]), dtype, rng)
+    _, v = jax.jit(quax.quaxify(jnp.linalg.eigh))(a)
+    da, dv = to_dec(a), to_dec(v)
+    for k in range(3):
+        _, ref_v = _dec_eigh(da[k])
+        for j in range(n):
+            got, ref = dv[k][:, j], ref_v[:, j]
+            if sum(g * r for g, r in zip(got, ref, strict=True)) < 0:
+                ref = -ref
+            err = max(abs(g - r) for g, r in zip(got, ref, strict=True))
+            # max|A| <= 9 and the smallest gap is 1.
+            assert err <= decimal.Decimal(C_EIGH * n * U2[dtype] * 9)
+
+
+def test_eigh_exactly_repeated_eigenvalue(dtype):
+    # [[2, 1, 0], [1, 2, 0], [0, 0, 3]] has eigenvalues 1, 3, 3.
+    a = np.array([[2.0, 1.0, 0.0], [1.0, 2.0, 0.0], [0.0, 0.0, 3.0]])
+    w, v = jax.jit(quax.quaxify(jnp.linalg.eigh))(DoubleWord.from_numpy(a, dtype))
+    dw_, dv = to_dec(w), to_dec(v)
+    for g, r in zip(dw_, (1, 3, 3), strict=True):
+        assert abs(g - r) <= 8 * decimal.Decimal(U2[dtype])
+    da = np.vectorize(decimal.Decimal, otypes=[object])(a)
+    resid = da @ dv - dv * dw_[None, :]
+    assert max(abs(x) for x in resid.ravel()) <= 8 * decimal.Decimal(U2[dtype])
+
+
+def test_eigvalsh_and_triangles(dtype):
+    rng = np.random.default_rng(31)
+    a = _spectrum(rng, (2,), np.r_[-1.0, 0.5, 4.0])
+    want = np.linalg.eigvalsh(a)
+    w = jax.jit(quax.quaxify(jnp.linalg.eigvalsh))(_dw(a, dtype, rng))
+    np.testing.assert_allclose(w.to_numpy(np.float64), want, rtol=1e-6)
+    for lower in (True, False):
+        # Only the named triangle is read: put NaNs in the other one.
+        junk = np.triu(np.ones((3, 3)), 1) if lower else np.tril(np.ones((3, 3)), -1)
+        x = np.where(junk > 0, np.nan, a)
+
+        def f(x, lower=lower):
+            return lax.linalg.eigh(x, lower=lower, symmetrize_input=False)[1]
+
+        got = jax.jit(quax.quaxify(f))(_dw(x, dtype, rng)).to_numpy(np.float64)
+        np.testing.assert_allclose(got, want, rtol=1e-6)
+
+
+def test_eigh_subset_by_index(dtype):
+    rng = np.random.default_rng(32)
+    a = _dw(_spectrum(rng, (2,), np.r_[1.0, 2.0, 3.0, 4.0]), dtype, rng)
+
+    def f(a):
+        return lax.linalg.eigh(a, subset_by_index=(1, 3))
+
+    v, w = jax.jit(quax.quaxify(f))(a)
+    full_w, full_v = jax.jit(quax.quaxify(jnp.linalg.eigh))(a)
+    assert v.hi.shape == (2, 4, 2)
+    np.testing.assert_array_equal(
+        w.to_numpy(np.float64), full_w.to_numpy(np.float64)[:, 1:3]
+    )
+    np.testing.assert_array_equal(
+        np.abs(v.to_numpy(np.float64)), np.abs(full_v.to_numpy(np.float64)[..., 1:3])
+    )
+
+
+def test_eigh_derivatives(dtype):
+    # Functions of the eigenvectors that do not depend on their signs.
+    a = _spectrum(np.random.default_rng(33), (2,), np.r_[1.0, 2.0, 4.0])
+    weights = np.arange(9.0).reshape(3, 3)
+
+    def f(a):
+        w, v = jnp.linalg.eigh(a)
+        return jnp.concatenate([w, jnp.sum(v * v * weights, axis=-1)], axis=-1)
+
+    _check_grads(dtype, f, [a])
+
+
+def test_vmap_eigh(dtype):
+    rng = np.random.default_rng(34)
+    a = _dw(_spectrum(rng, (4,), np.r_[1.0, 2.0, 4.0]), dtype, rng)
+    batched = jax.jit(quax.quaxify(jnp.linalg.eigvalsh))(a).to_numpy(np.float64)
+    inside = quax.quaxify(jax.vmap(jnp.linalg.eigvalsh))(a).to_numpy(np.float64)
+    outside = jax.vmap(
+        quax.quaxify(jnp.linalg.eigvalsh),
+        in_axes=dwax.MAPPED,
+        out_axes=dwax.MAPPED,
+        axis_size=4,
+    )(a).to_numpy(np.float64)
+    np.testing.assert_array_equal(inside, batched)
+    np.testing.assert_array_equal(outside, batched)
