@@ -94,7 +94,9 @@ class DoubleInt(ArrayValue):
     fails JAX's carry check (a shape mismatch) instead of being misread.
     """
 
-    def __init__(self, hi: Any, lo: Any) -> None:
+    def __init__(  # pylint: disable=super-init-not-called
+        self, hi: Any, lo: Any
+    ) -> None:
         for w in (hi, lo):  # before jnp.asarray cuts 64-bit words to 32 bits
             if isinstance(w, np.ndarray | np.generic):
                 _check_x64(w.dtype)
