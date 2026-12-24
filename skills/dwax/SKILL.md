@@ -112,12 +112,13 @@ Outside `quaxify`, `x + x`, `x[0]` and `jnp.sum(x)` raise a `TypeError`; so does
 
 ## Loop carries must start as a DoubleWord
 
-A `scan` or `fori_loop` whose carry starts as a plain array and becomes a
-`DoubleWord` can return a **silently wrong result**: float32 accuracy, with `lo`
-in the shape of the whole history. (Seen on JAX 0.10.2 and 0.12.2 with dwax
-v0.1.0. On 0.12.2, `jit` around it raises "Scan carry input and output got
-mismatched varying manual axes" instead.) `while_loop` and `cond` raise, with an
-unhelpful message.
+In dwax v0.1.0, a `scan` or `fori_loop` whose carry starts as a plain array and
+becomes a `DoubleWord` can return a **silently wrong result**: float32 accuracy,
+with `lo` in the shape of the whole history. `while_loop` raises, with an
+unhelpful message. `jax.grad` of a `scan` _inside_ `quaxify` has the same
+problem even with a `DoubleWord` carry. Later versions lift the carry themselves
+([#33](https://github.com/nstarman/dwax/pull/33)), so check `dwax.__version__`,
+and start the carry as a `DoubleWord` where v0.1.0 has to work:
 
 ```python
 def step(carry, v):
@@ -135,8 +136,9 @@ assert rel_err(s, np.sum(xs)) < 1e-13
 ```
 
 Multiplying by 0 carries an infinity or NaN along; pass
-`DoubleWord.from_(np.zeros(shape))` as an argument if the data may hold one. The
-same applies to the two branches of `cond`: both must return a `DoubleWord`.
+`DoubleWord.from_(np.zeros(shape))` as an argument if the data may hold one.
+
+The two branches of `cond` must both return a `DoubleWord`, in every version.
 
 ## Gradients
 
@@ -245,7 +247,7 @@ assert rel_err(quax.quaxify(tanh)(x), np.tanh(xs)) < 1e-13
 | Symptom                                                                                 | Cause and fix                                                                                                                          |
 | --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
 | Relative error near 1e-8 instead of 1e-14                                               | A constant or input was rounded on the way in. See [Precision is lost](#precision-is-lost-before-dwax-sees-it).                        |
-| `lo` has a different shape from `hi`                                                    | A loop carry started as a plain array. See [Loop carries](#loop-carries-must-start-as-a-doubleword).                                   |
+| `lo` has a different shape from `hi`                                                    | A loop carry started as a plain array, in dwax v0.1.0. See [Loop carries](#loop-carries-must-start-as-a-doubleword).                   |
 | `RuntimeError: No dwax rule for this primitive`                                         | The operation is not supported, or the two sides of a `cond` differ in type. See [What is supported](#what-is-supported).              |
 | `TypeError: add requires ndarray or scalar arguments`                                   | A `jnp` call outside `quaxify`.                                                                                                        |
 | `unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`                     | A `DoubleWord` closed over, or built inside `quaxify`. Pass it as an argument.                                                         |
