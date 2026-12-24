@@ -1,4 +1,5 @@
 # Copyright (c) 2026, Nathaniel Starkman.
+import equinox as eqx
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -328,3 +329,153 @@ def test_grad_through_a_loop(dtype, jit):
                 assert got == 0
             else:
                 assert abs((got - want) / want) < TOL[dtype]
+
+
+def _many_ops(x):
+    """Reach the transpose of every kind of linear step in a tangent program."""
+    m = jnp.reshape(x, (2, 3))
+    y = jnp.where(x > 1, x * x, jnp.sin(x)) - x / (1 + x)
+    y = y.at[jnp.array([0, 0])].add(-x[:2])
+    return jnp.sum((m @ m.T) ** 2) + jnp.sum(jnp.cumsum(y) * x[::-1]) + x[1] ** 3
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_checkpoint(dtype, jit):
+    # `jax.checkpoint` transposes the tangent program itself, not by our vjp rules.
+    x = random_dw(np.random.default_rng(40), 6, dtype)
+    ref = to_dec(quax.quaxify(jax.grad(_many_ops))(x))
+    remat = jax.checkpoint(_many_ops)
+
+    inside = quax.quaxify(jax.grad(remat))
+    outside = jax.grad(lambda x: quax.quaxify(remat)(x).hi)
+    for g in (inside, outside):
+        out = (jax.jit(g) if jit else g)(x)
+        assert isinstance(out, DoubleWord)
+        assert max_rel_err(out, ref) < TOL[dtype]
+
+
+@pytest.mark.skipif(
+    jax.__version_info__ < (0, 12, 1),
+    reason="before 0.12.1, jax.checkpoint itself drops a hijax type",
+)
+def test_checkpoint_outside_quaxify(dtype):
+    x = random_dw(np.random.default_rng(41), 6, dtype)
+    ref = to_dec(quax.quaxify(jax.grad(_many_ops))(x))
+    f = jax.checkpoint(lambda x: quax.quaxify(_many_ops)(x).hi)
+    for g in (jax.grad(f), jax.jit(jax.grad(f))):
+        assert max_rel_err(g(x), ref) < TOL[dtype]
+
+
+@pytest.mark.parametrize("remat", [False, True], ids=["", "checkpoint"])
+@pytest.mark.parametrize("jac", [jax.jacfwd, jax.jacrev])
+def test_jacobian_inside_quaxify(dtype, jac, remat):
+    x = random_dw(np.random.default_rng(42), 5, dtype)
+
+    def f(x):
+        return x**2 * x[0]
+
+    out = jax.jit(quax.quaxify(jac(jax.checkpoint(f) if remat else f)))(x)
+    d = to_dec(x)
+    ref = np.diag(2 * d * d[0])
+    ref[:, 0] += d**2
+    assert out.shape == (5, 5)
+    err = np.abs(to_dec(out) - ref)
+    assert np.max(err) < 10 * TOL[dtype]
+
+
+def test_hessian_inside_quaxify(dtype):
+    x = random_dw(np.random.default_rng(43), 5, dtype)
+    out = quax.quaxify(jax.hessian(lambda x: jnp.sum(x) ** 3))(x)
+    assert out.shape == (5, 5)
+    assert max_rel_err(out, np.full((5, 5), 6 * sum(to_dec(x)))) < TOL[dtype]
+
+
+@pytest.mark.parametrize("remat", [False, True], ids=["", "checkpoint"])
+@pytest.mark.parametrize("transform", [jax.jacfwd, jax.jacrev, jax.hessian])
+def test_jacobian_of_a_function_that_uses_a_doubleword(transform, remat):
+    if transform is not jax.jacrev and jax.__version_info__ < (0, 12, 2):
+        pytest.skip("before 0.12.2, jacfwd rejects a hijax primitive's primal output")
+    # Plain arrays in and out, double words in between.
+    x = random_dw(np.random.default_rng(44), 6, jnp.float32).hi
+
+    def f(v):
+        return quax.quaxify(_many_ops)(DoubleWord(v)).hi
+
+    out = jax.jit(transform(jax.checkpoint(f) if remat else f))(x)
+    ref = transform(_many_ops)(x)
+    np.testing.assert_allclose(out, ref, rtol=5e-5, atol=1e-4)
+
+
+def test_jacobian_keeps_precision_with_a_doubleword_seed(dtype):
+    # jacfwd's tangents are plain arrays until they meet a DoubleWord, so
+    # `mean` rounds 1/n to the component dtype unless `one` lifts them first.
+    x = random_dw(np.random.default_rng(45), 6, dtype)
+    one = DoubleWord(jnp.ones((), dtype))
+    out = quax.quaxify(lambda x, one: jax.jacfwd(lambda x: jnp.mean(x * one) ** 2)(x))(
+        x, one
+    )
+    d = to_dec(x)
+    assert max_rel_err(out, [2 * (sum(d) / 6) / 6] * 6) < TOL[dtype]
+
+
+def test_grad_of_cond_outside_quaxify(dtype):
+    # JAX fills the residuals of the branch not taken with empty values.
+    x = random_dw(np.random.default_rng(46), 4, dtype)
+
+    def f(x):
+        return jax.lax.cond(x[0] > 0, lambda x: jnp.sum(x**2), jnp.sum, x)
+
+    out = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x).hi))(x)
+    assert max_rel_err(out, 2 * to_dec(x)) < TOL[dtype]
+
+
+def test_filter_jit(dtype):
+    x = random_dw(np.random.default_rng(47), 4, dtype)
+    ref = to_dec(x) ** 2
+    traces = []
+
+    @quax.quaxify
+    @eqx.filter_jit
+    def f(x):
+        traces.append(None)
+        return x * x
+
+    assert max_rel_err(f(x), ref) < TOL[dtype]
+    assert max_rel_err(f(x), ref) < TOL[dtype]
+    assert len(traces) == 1  # compiled once: `x` is not static
+
+
+def test_filter_jit_outside_quaxify_says_what_to_do():
+    x = DoubleWord(jnp.ones(3, jnp.float32))
+    with pytest.raises(ValueError, match=r"quaxify\(eqx.filter_jit\(f\)\)"):
+        eqx.filter_jit(quax.quaxify(lambda x: x * x))(x)
+
+
+def test_vmap_of_a_result_that_does_not_depend_on_the_mapped_input(dtype):
+    x = random_dw(np.random.default_rng(48), 4, dtype)
+    c = DoubleWord(jnp.ones((), dtype))
+
+    def scan(v, c):
+        return jax.lax.scan(lambda _a, _b: (c * 2, None), v, length=3)[0]
+
+    for f in (lambda v, c: c * 2, scan):
+        out = jax.vmap(
+            quax.quaxify(f),
+            in_axes=(dwax.MAPPED, None),
+            out_axes=dwax.MAPPED,
+            axis_size=4,
+        )(x, c)
+        assert _ints(out) == [2] * 4
+
+
+@pytest.mark.parametrize("jac", [jax.jacfwd, jax.jacrev])
+def test_jacobian_of_a_loop(dtype, jac):
+    x = random_dw(np.random.default_rng(50), 4, dtype)
+
+    def f(x):
+        return jax.lax.scan(lambda c, v: (c + x * v, None), jnp.zeros_like(x), x)[0]
+
+    out = jax.jit(quax.quaxify(jac(f)))(x)  # f(x) = x * sum(x)
+    d = to_dec(x)
+    ref = d[:, None] + np.diag([sum(d)] * 4)
+    assert max_rel_err(out, ref) < TOL[dtype]

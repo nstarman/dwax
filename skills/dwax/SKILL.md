@@ -160,8 +160,9 @@ for g in (inside, outside):
 - **Prefer outside for `erf`, `erfc` and `expm1`.** Inside, JAX's own derivative
   rule runs: for `erf` it is component-accurate on older JAX and raises from
   0.12.
-- `jax.jacfwd`, `jax.jacrev`, `jax.hessian`, and the gradient of a
-  `jax.checkpoint`, fail outside `quaxify`. The docs list them as unsupported.
+- `jax.jacfwd`, `jax.jacrev` and `jax.hessian` with respect to a `DoubleWord` go
+  inside `quaxify`. Outside it they only take a function with plain inputs and
+  outputs. `jax.checkpoint` works inside, and outside from JAX 0.12.1.
 - `jax.grad` through `dwax.pair` functions is only component-accurate. Use
   `DoubleWord` when gradients matter.
 
@@ -182,8 +183,9 @@ outside = jax.vmap(
 np.testing.assert_array_equal(inside.to_numpy(), outside.to_numpy())
 ```
 
-Use `jax.jit`, not `eqx.filter_jit`, which treats the value as static and fails.
-Put `jit` outermost. Bare `quaxify` calls are much slower.
+Outside `quaxify`, use `jax.jit`: `eqx.filter_jit` treats the value as static
+and fails. `quaxify(eqx.filter_jit(f))` works. Put `jit` outermost. Bare
+`quaxify` calls are much slower.
 
 ## Integers
 
