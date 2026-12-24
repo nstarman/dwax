@@ -49,6 +49,7 @@ _BINARY = {
     "div": (pair.div, jnp.divide),
     "maximum": (pair.maximum, jnp.maximum),
     "minimum": (pair.minimum, jnp.minimum),
+    "pow": (pair.pow, jnp.power),
 }
 _UNARY = {
     "neg": (pair.neg, jnp.negative),

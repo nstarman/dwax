@@ -60,6 +60,7 @@ __all__ = (
     "mul",
     "ne",
     "neg",
+    "pow",
     "sign",
     "sin",
     "sqrt",
@@ -98,6 +99,7 @@ from ._src.pair import (
     mul,
     ne,
     neg,
+    pow,  # noqa: A004
     sign,
     sin,
     sqrt,

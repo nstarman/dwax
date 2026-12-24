@@ -98,6 +98,11 @@ def div_dw(x: DW, y: DW, /, **_: Any) -> DW:
     return prims.elementwise("div", x, y)
 
 
+@quax.register(lax.pow_p, unwrap=DoubleWord)
+def pow_dw(x: DW, y: DW, /, **_: Any) -> DW:
+    return prims.elementwise("pow", x, y)
+
+
 @quax.register(lax.max_p, unwrap=DoubleWord)
 def max_dw(x: DW, y: DW, /, **_: Any) -> DW:
     return prims.elementwise("max", x, y)

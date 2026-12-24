@@ -283,6 +283,7 @@ _BINARY: dict[str, Callable[[ops.Pair, ops.Pair], ops.Pair]] = {
     "div": ops.div,
     "max": ops.maximum,
     "min": ops.minimum,
+    "pow": transcendental.pow,
 }
 _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "neg": ops.neg,
@@ -366,6 +367,9 @@ class Elementwise(HiPrim):
                 take_x = compare("ge" if op == "max" else "le", x, primals[1])
                 # select_n picks its first case where `take_x` is False.
                 return select(take_x, t[1], t[0])
+            case "pow":
+                dx, dy = _pow_partials(x, primals[1], out)
+                return add(mul(dx, t[0]), mul(dy, t[1]))
         raise NotImplementedError(op)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
@@ -376,7 +380,7 @@ class Elementwise(HiPrim):
         out = self(*args)
         return out, (args, out)
 
-    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
+    def vjp_bwd_retval(self, res: Any, g: Any) -> Any:  # noqa: PLR0911
         (args, out), g = res, instantiate_zeros(g)
         op = self.op
         match op:
@@ -393,6 +397,9 @@ class Elementwise(HiPrim):
                 take_x = compare("ge" if op == "max" else "le", args[0], args[1])
                 zero = _zero_like(_ty(g))
                 return (select(take_x, zero, g), select(take_x, g, zero))
+            case "pow":
+                dx, dy = _pow_partials(args[0], args[1], out)
+                return (mul(g, dx), mul(g, dy))
             case _:  # unary: linear in its tangent, so transpose = same map
                 return (self._tangent(args, out, [g]),)
 
@@ -401,6 +408,22 @@ class Elementwise(HiPrim):
             _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
         ]
         return elementwise(self.op, *args, n=self.n), DWSpec()
+
+
+def _pow_partials(x: DW, y: DW, out: DW) -> tuple[DW, DW]:
+    """``(y x**(y - 1), x**y log x)``, with JAX's conventions at 0.
+
+    As `jax.lax.pow`'s rules: the first is 0 where ``y == 0``, and the
+    second takes ``log 1 = 0`` where ``x == 0``.
+    """
+    aval = _ty(x)
+    zero = _zero_like(aval)
+    one = _ones_like(x)
+    dx = select(
+        compare("eq", y, zero), mul(y, elementwise("pow", x, sub(y, one))), zero
+    )
+    safe_x = select(compare("eq", x, zero), x, one)
+    return dx, mul(out, elementwise("log", safe_x))
 
 
 def _ones_like(x: DW) -> DW:
