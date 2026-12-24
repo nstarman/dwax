@@ -14,7 +14,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                        |
 | Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
 | Linear algebra | `jnp.linalg.cholesky`, `jax.scipy.linalg.solve_triangular`, `cho_solve`, `lax.linalg.triangular_solve` (every side, triangle and transpose; batched), `jnp.linalg.norm` (all but the matrix `ord=2` and `'nuc'`), `jnp.cross`, `jax.scipy.linalg.block_diag`; see [below](#linear-algebra) |
-| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`                        |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set` and `.at[].add` (scatter; repeated indices are summed as a pairwise tree) |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                               |
 
 `u` is the unit roundoff of the component dtype.
@@ -80,7 +80,8 @@ but only at the precision of the constant they use; see
 
 - Other transcendental functions: `tan`, `tanh`, `pow` with a non-integer
   exponent, and so on. Each needs its own double-word algorithm.
-- Indexing with arrays (gather and scatter).
+- Scatter with another combiner: `.at[].mul`, `.at[].max`, `.at[].apply`, and so
+  on.
 - `jax.checkpoint`.
 - `jnp.linalg.norm` with `ord=2`, `ord=-2` or `ord='nuc'` on matrices: they
   need an SVD.
