@@ -18,6 +18,25 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 `u` is the unit roundoff of the component dtype.
 
+### Converting between dtypes
+
+`astype` on a `DoubleWord`, by the dtype it is given:
+
+| Component dtype      | `astype` to                               | Result                                         |
+| -------------------- | ----------------------------------------- | ---------------------------------------------- |
+| any                  | the dtype it reports                      | unchanged                                      |
+| any                  | float16 or bfloat16, if not its component | a `DoubleWord` with components of that dtype   |
+| float16 or bfloat16  | float32                                   | a `DoubleWord` with float32 components         |
+| float16 or bfloat16  | float64                                   | a plain array holding `hi + lo`                |
+| float32              | float64, if it does not report float64    | a plain array holding `hi + lo`                |
+| float32, with x64 on | float32                                   | `hi`, a plain array                            |
+| float64              | float32                                   | `hi` rounded, a plain array                    |
+| any                  | an integer dtype                          | `hi + lo` truncated toward zero, a plain array |
+
+Half-precision components stay double-word because `jnp.sum`, `jnp.mean` and
+`jnp.var` cast half-precision input to float32 and back. Use `.to_hi()` to leave
+the type on purpose.
+
 ### Accuracy of the functions
 
 | Function                | Accuracy                                                                                                 | Range                                                                                                                                                                                                                                                                                    |
