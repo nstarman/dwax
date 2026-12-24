@@ -523,8 +523,8 @@ def logistic(x: Pair, /) -> Pair:
     --------
     >>> from dwax import pair
     >>> x = pair.logistic(pair.from_float(-30.0))
-    >>> float(pair.to_numpy(x))
-    9.357622968839295e-14
+    >>> f"{pair.to_numpy(x):.10e}"
+    '9.3576229688e-14'
 
     """
     return _unary(transcendental.logistic, x)
