@@ -6,6 +6,7 @@ ceil, clip.
 import decimal
 import functools
 import math
+import re
 from decimal import Decimal
 
 import jax
@@ -204,14 +205,20 @@ def test_composed_under_jit_runs():
     assert abs(got - ref) < 1e-13 * abs(ref)
 
 
+# The CPU fence is a conditional for small pairs and a loop for large ones.
+FENCE_REPS = pytest.mark.parametrize("reps", [1, 200], ids=["cond", "loop"])
+
+
+@FENCE_REPS
 @pytest.mark.parametrize("first", [1.0, math.nan], ids=["plain", "nan-first"])
-def test_fence_is_identity(first):
-    # On CPU the fence is a conditional on ``hi[0]`` being NaN; both branches
-    # must return the pair bit for bit, signed zeros and specials included.
+def test_fence_is_identity(first, reps):
+    # On CPU the fence branches on ``hi[0]`` being NaN; either way it must
+    # return the pair bit for bit, signed zeros and specials included.
     hi = jnp.asarray(
         [first, -0.0, 0.0, math.inf, -math.inf, math.nan, 1.0], jnp.float32
     )
     lo = jnp.asarray([0.0, 0.0, -0.0, 0.0, 0.0, 0.0, 2.0**-30], jnp.float32)
+    hi, lo = jnp.tile(hi, reps), jnp.tile(lo, reps)
     out = jax.jit(lambda h, lo_: tuple(fence(Pair(h, lo_))))(hi, lo)
     for a, b in zip(out, (hi, lo), strict=True):
         np.testing.assert_array_equal(
@@ -306,12 +313,16 @@ def test_bfloat16_components(name):
 # The fence must be an identity for every pair, not only normalised ones.
 
 
-def test_fence_identity_on_unusual_pairs():
-    # hi[0] is NaN, so on CPU the renormalising branch runs; it must keep
-    # subnormal parts too.
+@FENCE_REPS
+def test_fence_identity_on_unusual_pairs(reps):
+    # hi[0] is NaN, so on CPU the renormalising branch or loop body runs; it
+    # must keep subnormal parts too.
     hi = jnp.asarray([math.nan, 1.0, math.inf, math.inf, math.nan, 1 + 2**-23, 1e-40])
     lo = jnp.asarray([0.0, 1.0, 1e30, math.nan, 1.0, 2**-24, 1e-45])
-    hi, lo = hi.astype(jnp.float32), lo.astype(jnp.float32)
+    hi, lo = (
+        jnp.tile(hi.astype(jnp.float32), reps),
+        jnp.tile(lo.astype(jnp.float32), reps),
+    )
     out = jax.jit(lambda h, lo_: tuple(fence(Pair(h, lo_))))(hi, lo)
     for a, b in zip(out, (hi, lo), strict=True):
         np.testing.assert_array_equal(
@@ -319,11 +330,28 @@ def test_fence_identity_on_unusual_pairs():
         )
 
 
+@pytest.mark.skipif(jax.default_backend() != "cpu", reason="the CPU fence")
+def test_cpu_fence_copies_nothing():
+    # A conditional branch that returns its operand makes XLA copy both words
+    # after every operation. Large pairs are fenced by a loop instead, where
+    # only the body, which runs only when hi[0] is NaN, may copy an array.
+    x = DoubleWord.from_numpy(np.linspace(1.0, 2.0, 4096))
+    text = jax.jit(quax.quaxify(lambda x: x * x + x)).lower(x).compile().as_text()
+    bodies = set(re.findall(r"body=(%[\w.]+)", text))
+    copying = {
+        block.strip().split(" ", 1)[0]
+        for block in text.split("\n\n")
+        if re.search(r"f32\[\d+\]\S* copy\(", block)
+    }
+    assert bodies
+    assert copying <= bodies
+
+
 def test_fence_transforms():
     from dwax._src.fence import fence_p  # noqa: PLC0415
 
     h, lo = jnp.arange(4.0), jnp.zeros(4)
-    # Mixed batch dims under jit (the CPU branches must agree on shapes).
+    # Mixed batch dims under jit (the CPU fence's outputs must keep shapes).
     f = jax.jit(jax.vmap(fence_p.bind, in_axes=(0, None)))
     out = f(jnp.ones((3, 4)), lo)
     assert [o.shape for o in out] == [(3, 4), (3, 4)]
@@ -331,6 +359,9 @@ def test_fence_transforms():
     t = jax.linear_transpose(lambda a, b: tuple(fence_p.bind(a, b)), h, lo)
     ct = t((jnp.ones(4), jnp.zeros(4)))
     np.testing.assert_array_equal(np.asarray(ct[0]), np.ones(4))
+    # Large enough for the loop.
+    out = f(jnp.ones((3, 512)), jnp.zeros(512))
+    assert [o.shape for o in out] == [(3, 512), (3, 512)]
 
 
 def test_an_explicit_accuracy_hint_is_ignored():

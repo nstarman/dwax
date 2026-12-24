@@ -127,8 +127,8 @@ def _is_tiny(a: Pair) -> Any:
 _MIN_LEAN_EXP = -100
 
 # Series steps per XLA fusion. A fence costs compile and run time (on CPU, a
-# conditional and the fusions around it), so not one per step; but a long
-# series in one fusion is a kernel that XLA is slow to compile.
+# conditional or loop and the fusions around it), so not one per step; but a
+# long series in one fusion is a kernel that XLA is slow to compile.
 _FENCE_EVERY = 8
 
 _Words: TypeAlias = Sequence[tuple[Any, Any]]

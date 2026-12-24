@@ -8,9 +8,12 @@ reads a large elementwise graph. With a fence after each double-word
 operation, each operation is one fusion.
 
 `lax.optimization_barrier` fences on accelerators, but XLA:CPU expands
-barriers before fusion. There the fence is a conditional, which XLA cannot
-fuse across. Inside Pallas kernels (Triton, Mosaic) it is an identity: there
-is no XLA fusion there (see `kernels.barrier`).
+barriers before fusion. There the fence is a conditional or a while loop on
+whether ``hi[0]`` is NaN, which XLA cannot fuse across. The loop is for large
+arrays: a conditional's branch that returns its operand makes XLA copy both
+words on every operation, while a loop's carry stays in place.
+Inside Pallas kernels (Triton, Mosaic) it is an identity: there is no XLA
+fusion there (see `kernels.barrier`).
 """
 
 __all__ = ("fence", "fence_p", "assert_plain", "plain_p")
@@ -29,7 +32,7 @@ fence_p.multiple_results = True
 
 
 def _renormalize(hi: Any, lo: Any) -> tuple[Any, Any]:
-    # A different-looking identity, so XLA keeps the conditional. FastTwoSum
+    # A different-looking identity, so XLA keeps the branch or loop. FastTwoSum
     # is used only where it provably returns the pair unchanged: both parts
     # normal, and ``fl(hi + lo) == hi`` (then ``e == lo``).
     s, e = fast_two_sum(hi, lo)
@@ -49,13 +52,28 @@ def _keep(hi: Any, lo: Any) -> tuple[Any, Any]:
     return hi, lo
 
 
+# Elements from which the CPU fence is a loop: copying a smaller pair through a
+# conditional costs less than entering a loop.
+_LOOP_SIZE = 1024
+
+
 def _cpu(hi: Any, lo: Any) -> list[Any]:
-    # The branch is data-dependent (``hi[0]`` is NaN), so XLA cannot simplify
-    # the conditional away. Both branches return the pair unchanged.
+    # The predicate is data-dependent (``hi[0]`` is NaN), so XLA cannot remove
+    # the conditional or the loop. Either returns the pair unchanged.
     if hi.size == 0:
         return [hi, lo]
-    h0 = hi.ravel()[0]
-    return list(lax.cond(jnp.isnan(h0), _renormalize, _keep, hi, lo))
+    if hi.size < _LOOP_SIZE:
+        nan = jnp.isnan(hi.ravel()[0])
+        return list(lax.cond(nan, _renormalize, _keep, hi, lo))
+
+    def cond(c: tuple[Any, Any, Any]) -> Any:
+        return jnp.isnan(c[0].ravel()[0]) & (c[2] == 0)
+
+    def body(c: tuple[Any, Any, Any]) -> tuple[Any, Any, Any]:
+        return (*_renormalize(c[0], c[1]), c[2] + 1)  # runs at most once
+
+    hi, lo, _ = lax.while_loop(cond, body, (hi, lo, jnp.zeros((), jnp.int32)))
+    return [hi, lo]
 
 
 def _barrier(hi: Any, lo: Any) -> list[Any]:

@@ -53,13 +53,16 @@ double-word operation is a wide graph with heavy reuse, so unfenced chains blow
 up: on XLA:CPU, a slice that read the graph of `exp` made the fusion emitter run
 one kernel for minutes. Each double-word operation therefore ends in a fence, so
 it is one fusion. `lax.optimization_barrier` fences on accelerators, but XLA:CPU
-expands barriers before fusion, so there the fence is a conditional that XLA
-cannot fuse across or simplify away (it branches on whether `hi[0]` is NaN, and
-both branches return the pair unchanged). The CPU fence costs a little: a scalar
-read per operation, and under SPMD sharding on CPU that read is a broadcast of
-one element per operation. For the same reason the polynomial series inside
-`exp`, `sin` or `erf` are fenced only every few steps, not after each one.
-Inside Pallas kernels the fence is an identity.
+expands barriers before fusion, so there the fence is a conditional or, from
+1024 elements, a while loop. Both branch on whether `hi[0]` is NaN and return
+the pair unchanged, and XLA cannot fuse across or simplify away either. The loop
+is for large arrays because XLA copies both words through a conditional branch
+that returns its operand, on every operation, while a loop carry stays in place.
+The CPU fence costs a little: a scalar read per operation, and under SPMD
+sharding on CPU that read is a broadcast of one element per operation. For the
+same reason the polynomial series inside `exp`, `sin` or `erf` are fenced only
+every few steps, not after each one. Inside Pallas kernels the fence is an
+identity.
 
 **Fast math** reassociates freely and defeats all of this; see the end of this
 page.
