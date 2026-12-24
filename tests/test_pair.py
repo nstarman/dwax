@@ -68,6 +68,8 @@ _UNARY = {
     "logistic": (pair.logistic, jax.nn.sigmoid),
     "erf": (pair.erf, jax.scipy.special.erf),
     "erfc": (pair.erfc, jax.scipy.special.erfc),
+    "gammaln": (pair.gammaln, jax.scipy.special.gammaln),
+    "digamma": (pair.digamma, jax.scipy.special.digamma),
     "floor": (pair.floor, jnp.floor),
     "ceil": (pair.ceil, jnp.ceil),
 }
@@ -358,6 +360,8 @@ ELEMENTARY = [
     "rint",
     "atan2",
     "rem",
+    "gammaln",
+    "digamma",
 ]
 
 

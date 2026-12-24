@@ -26,8 +26,8 @@
 - It does not extend range. The exponent is the component dtype's, so float32
   pairs overflow where float32 does. See
   [Sharp bits](../explanation/sharp-bits.md#range-is-the-component-dtypes).
-- It does not cover every function: `gammaln`, `erfinv` and `jnp.sort` on a
-  `DoubleWord` are among those not yet supported. See
+- It does not cover every function: the Bessel functions, `betainc` and
+  `jnp.linalg.solve` on a `DoubleWord` are among those not yet supported. See
   [Supported operations](../reference/supported.md).
 - Some transforms, such as `jax.hessian` and `eqx.filter_jit`, only take a
   `DoubleWord` when they are inside `quax.quaxify`. See

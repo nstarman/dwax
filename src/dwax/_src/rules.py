@@ -13,8 +13,10 @@ from typing import Any
 
 import jax
 import jax.numpy as jnp
+import numpy as np
 import quax
 from jax import lax
+from jax.core import Tracer
 from jax.extend.core import Primitive
 from jaxtyping import Array, ArrayLike
 
@@ -23,7 +25,7 @@ from .convert import split_plain as _split_plain
 from .core import DoubleWord
 from .dint import DoubleInt
 from .hitype import DW
-from .scatter import negated, scatter_combine
+from .scatter import negated, scatter_apply, scatter_combine
 
 # `add_any`, used for cotangent accumulation; private, so look it up softly.
 _add_any_p: Any = getattr(
@@ -292,6 +294,33 @@ def erf_dw(x: DW, /, **_: Any) -> DW:
 @quax.register(lax.erfc_p, unwrap=DoubleWord)
 def erfc_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("erfc", x)
+
+
+@quax.register(lax.erf_inv_p, unwrap=DoubleWord)
+def erf_inv_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("erfinv", x)
+
+
+@quax.register(lax.lgamma_p, unwrap=DoubleWord)
+def lgamma_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("gammaln", x)
+
+
+@quax.register(lax.digamma_p, unwrap=DoubleWord)
+def digamma_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("digamma", x)
+
+
+@quax.register(lax.polygamma_p)
+def polygamma_dw(m: ArrayLike, x: DoubleWord, /, **_: Any) -> DoubleWord:
+    # The derivative of `digamma` binds this with a constant `m = 1`.
+    order = None if isinstance(m, Tracer) else np.unique(np.asarray(m))
+    if order is None or order.size != 1 or order[0] not in {0, 1}:
+        msg = "DoubleWord supports polygamma(m, x) only for a constant m of 0 or 1"
+        raise NotImplementedError(msg)
+    shape = jnp.broadcast_shapes(jnp.shape(m), x.shape)
+    op = "trigamma" if order[0] else "digamma"
+    return DoubleWord(prims.elementwise(op, _lift(x, x.component_dtype, shape)))
 
 
 @quax.register(lax.floor_p, unwrap=DoubleWord)
@@ -630,6 +659,42 @@ if hasattr(lax, "stack_p"):  # a primitive of its own in newer JAX
         return DoubleWord(prims.linear(lax.stack_p, *leaves, axis=axis))
 
 
+@quax.register(lax.sort_p)
+def sort_dw(
+    *operands: DoubleWord | DoubleInt | ArrayLike,
+    dimension: int,
+    is_stable: bool,
+    num_keys: int,
+) -> Any:
+    # A normalised pair sorts as the keys (hi, lo). Sort positions with them,
+    # then move whole double words, so that gradients follow the elements.
+    if not any(isinstance(x, DoubleWord) for x in operands):
+        return lax.sort_p.bind(
+            *operands, dimension=dimension, is_stable=is_stable, num_keys=num_keys
+        )
+    keys: list[Any] = []
+    for x in operands[:num_keys]:
+        if isinstance(x, DoubleWord):
+            keys.extend(map(lax.stop_gradient, prims.unpack(x.leaf)))
+        elif isinstance(x, DoubleInt):
+            keys.extend((x.hi, x.lo))
+        else:
+            keys.append(x)
+    shape = jnp.shape(operands[0])
+    pos = lax.broadcasted_iota(jnp.int32, shape, dimension)
+    *_, order = lax.sort_p.bind(
+        *keys, pos, dimension=dimension, is_stable=is_stable, num_keys=len(keys)
+    )
+    at = list(jnp.indices(shape, dtype=jnp.int32, sparse=True))
+    at[dimension] = order
+
+    @quax.quaxify
+    def move(x: Any) -> Any:
+        return x.at[tuple(at)].get(mode="clip", unique_indices=True)
+
+    return [move(x) for x in operands]
+
+
 def _slice_along(x: DW, axis: int, start: int, stop: int) -> DW:
     shape = jax.typeof(x).shape
     starts = tuple(start if d == axis else 0 for d in range(len(shape)))
@@ -754,9 +819,6 @@ def _scatter_operands(x: Operand, updates: Operand) -> tuple[DoubleWord, DoubleW
 
 
 def _scatter_set(x: Operand, indices: Any, updates: Operand, **params: Any) -> Any:
-    if params.get("update_jaxpr") is not None:  # `.at[].apply(f)`
-        msg = "DoubleWord does not support .at[].apply; gather, apply, then .set"
-        raise NotImplementedError(msg)
     idx = _index(indices)
     xd, ud = _scatter_operands(x, updates)
     if params.get("unique_indices") or ud.size == 0:
@@ -780,6 +842,8 @@ def _scatter_set(x: Operand, indices: Any, updates: Operand, **params: Any) -> A
 def scatter_dw(
     x: DoubleWord, indices: ArrayLike | DoubleInt, updates: Operand, /, **params: Any
 ) -> Any:
+    if params.get("update_jaxpr") is not None:  # `.at[].apply(f)`
+        return scatter_apply(x, _index(indices), jnp.shape(updates), params)
     return _scatter_set(x, indices, updates, **params)
 
 

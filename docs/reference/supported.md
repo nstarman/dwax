@@ -7,14 +7,14 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 ## `DoubleWord`
 
-| Kind        | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval`                                                                                                                                                                                                                                                                                                                          |
-| Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                                                     |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                                                                                                                                                                            |
-| Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                                                                                                                                                          |
-| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max` and `.min` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min` |
-| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                |
+| Kind        | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval`                                                                                                                                                                                                                                                                                                                                    |
+| Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `erfinv`, `gammaln`, `digamma`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                               |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), `sort` and `argsort` (exact, ordered by both words), so `median` and `quantile`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                                                                                   |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max`, `.min` and `.apply` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min` |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                          |
 
 `u` is the unit roundoff of the component dtype.
 
@@ -59,6 +59,9 @@ the type on purpose.
 | `cbrt`, `rsqrt`                   | a few `u²`                                                                                               | the whole range                                                                                                                                                                                                                                                                          |
 | `fmod`, `mod`                     | a few `u²` times the divisor                                                                             | while the quotient is below about `2**(p-2)`, as for `sin`; beyond that, the plain component-precision value with `lo = 0`                                                                                                                                                               |
 | `erf`, `erfc`                     | a few `u²`                                                                                               | the whole line: `erf` keeps its relative accuracy near 0, and `erfc` in its tail until the result nears `tiny / u²` (about `3e-24` for float32 components, `x` near 7; `2e-276` for float64, `x` near 25), below which `lo` underflows as for `exp`                                      |
+| `erfinv`                          | a few `u²`, near 0 and near 1 included                                                                   | `[-1, 1]`, NaN outside. A value whose `hi` is 1 is still in range if `lo` puts it inside, down to `1 - abs(x)` near `3e-24` for float32 components and `2e-276` for float64, below which the accuracy falls to component precision                                                       |
+| `gammaln`                         | a few `u²` for `x > -1/2`, near its zeros at 1 and 2 included                                            | the whole line, infinite at 0 and the negative integers. Below `-1/2` the error is relative to the larger of the result and 1, as the zeros there are not representable                                                                                                                  |
+| `digamma`                         | a few `u²` times the larger of the result and 1                                                          | the whole line, NaN at the negative integers. Its zeros, near 1.46 and between the negative integers, are not representable                                                                                                                                                              |
 
 `log2` is accurate from JAX 0.12, where it is a primitive of its own; on JAX
 0.10, `jnp.log2` divides by a rounded `ln 2`. `jnp.log10` and `jnp.deg2rad` run,
@@ -67,10 +70,14 @@ but only at the precision of the constant they use; see
 
 ### Not yet supported
 
-- Other special functions: `erfinv`, `gammaln`, `digamma`, the Bessel functions,
-  and so on. Each needs its own double-word algorithm.
-- `jnp.sort`, and so `jnp.median` and `jnp.quantile`.
-- `.at[].apply`.
+- Other special functions: the Bessel functions, `betainc`, `gammainc` and so
+  on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
+  `factorial` split `x` by its bits, so they raise too: for positive `x`, use
+  `jnp.exp(gammaln(x))`.
+- `polygamma(m, x)` for `m` above 1, and so the third derivative of `gammaln`.
+- `jax.grad` of `.at[].apply` _inside_ `quaxify`: JAX has no rule for it. Taking
+  the gradient outside `quaxify` works when no index can repeat (a slice, one
+  index, or `unique_indices=True`).
 - `jax.grad` _inside_ `quaxify` of a `lax.cond` raises
   `RuntimeError: No dwax rule for this primitive` if a branch has a plain
   gradient, such as the zeros of an input it does not use. Take the gradient
@@ -78,11 +85,11 @@ but only at the precision of the constant they use; see
 - `jax.grad` of `jnp.expm1` _inside_ `quaxify` uses JAX's own rule, which
   cancels for `x` far below zero. Take the gradient outside `quaxify` for dwax's
   rule.
-- `jax.grad` of `jnp.exp2` and `jnp.cbrt` _inside_ `quaxify` uses JAX's own
-  rules, whose `ln 2` and `1/3` are rounded to the dtype the `DoubleWord`
-  reports, so with x64 off that gradient is good to about `u`. `jnp.tanh`'s is
-  `1 - tanh(x)**2`, which cancels for large `abs(x)`. Taking the gradient
-  outside `quaxify` uses dwax's rules, which do neither.
+- `jax.grad` of `jnp.exp2`, `jnp.cbrt` and `erfinv` _inside_ `quaxify` uses
+  JAX's own rules, whose `ln 2`, `1/3` and `sqrt(pi)/2` are rounded to the dtype
+  the `DoubleWord` reports, so with x64 off that gradient is good to about `u`.
+  `jnp.tanh`'s is `1 - tanh(x)**2`, which cancels for large `abs(x)`. Taking the
+  gradient outside `quaxify` uses dwax's rules, which do neither.
 - `jax.grad` of `erf` and `erfc` _inside_ `quaxify` uses JAX's own rule. From
   JAX 0.12 that rule splits `x` by its bits, so it raises
   `RuntimeError: No dwax rule for this primitive`; on earlier versions its
@@ -154,6 +161,7 @@ the binary ones also take plain arrays and Python numbers as one operand.
 | `floor`, `ceil`, `jnp.round`, `jnp.rint`           | `floor`, `ceil`, `rint`                |
 | `jax.nn.sigmoid` (`lax.logistic`)                  | `logistic`                             |
 | `jax.scipy.special.erf`, `erfc`                    | `erf`, `erfc`                          |
+| `jax.scipy.special.erfinv`, `gammaln`, `digamma`   | `erfinv`, `gammaln`, `digamma`         |
 | `<`, `<=`, `>`, `>=`, `==`, `!=`                   | `lt`, `le`, `gt`, `ge`, `eq`, `ne`     |
 | `jnp.where`                                        | `where`                                |
 | `jnp.sum`                                          | `sum`                                  |
@@ -171,20 +179,19 @@ so gradients are only as accurate as the component dtype.
 
 ## `DoubleInt`
 
-| Kind        | Operations                                                                                                                                                                                                                                        |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arithmetic  | `+`, `-`, `*`, `//`, `%`, `lax.div`, `lax.rem`, integer powers, `abs`, `sign`, `maximum`, `minimum`, `clip`                                                                                                                                       |
-| Comparisons | the six comparisons                                                                                                                                                                                                                               |
-| Bits        | the bitwise operations and shifts, `population_count`, `clz`                                                                                                                                                                                      |
-| Reductions  | `sum`, `prod`, `max`, `min`, `argmax`, `argmin`, `jnp.bitwise_xor.reduce`, the cumulative reductions, `sort`, `argsort`, `dot_general`                                                                                                            |
-| Structure   | the `DoubleWord` structural operations, plus array indexing (gather), and `.at[].set`, `.add`, `.subtract`, `.multiply`, `.max` and `.min` (scatter; exact, with repeated indices too), so `jax.ops.segment_sum` and the other segment reductions |
-| Conversion  | `astype`. With x64 off, `astype(jnp.float32)` gives a `DoubleWord`                                                                                                                                                                                |
+| Kind        | Operations                                                                                                                                                                                                                                                  |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `//`, `%`, `lax.div`, `lax.rem`, integer powers, `abs`, `sign`, `maximum`, `minimum`, `clip`                                                                                                                                                 |
+| Comparisons | the six comparisons                                                                                                                                                                                                                                         |
+| Bits        | the bitwise operations and shifts, `population_count`, `clz`                                                                                                                                                                                                |
+| Reductions  | `sum`, `prod`, `max`, `min`, `argmax`, `argmin`, `jnp.bitwise_xor.reduce`, the cumulative reductions, `sort`, `argsort`, `dot_general`                                                                                                                      |
+| Structure   | the `DoubleWord` structural operations, plus array indexing (gather), and `.at[].set`, `.add`, `.subtract`, `.multiply`, `.max`, `.min` and `.apply` (scatter; exact, with repeated indices too), so `jax.ops.segment_sum` and the other segment reductions |
+| Conversion  | `astype`. With x64 off, `astype(jnp.float32)` gives a `DoubleWord`                                                                                                                                                                                          |
 
 Words of int8, int16, int32 and int64 (an int128, with x64) are supported.
 
 ### Not yet supported
 
-- `.at[].apply`.
 - The `lax` integer primitives not listed above.
 
 Each raises rather than truncating to a word; see

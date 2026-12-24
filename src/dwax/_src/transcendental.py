@@ -628,10 +628,10 @@ def erf_deriv(a: Pair) -> Pair:
     return mul(e, _const(_erf_consts(a.hi.dtype)[4], e.hi))
 
 
-def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair]:
-    """Return ``(small, erf(a), erfc(|a|))``.
+def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair, Pair]:
+    """Return ``(small, erf(a), erfc(|a|), exp(-a**2))``.
 
-    ``small`` is ``|a| < 1/2``; ``erf(a)`` is valid there and ``erfc(|a|)``
+    ``small`` is ``|a| < 1/2``; ``erf(a)`` is valid there and the other two
     elsewhere (for ``|a|`` up to `_sq_limit`).
     """
     dtype = a.hi.dtype
@@ -654,7 +654,8 @@ def _erf_parts(a: Pair) -> tuple[Any, Pair, Pair]:
     z = fence(div(sub(ell, x), lpx))
     w = _series(weid, z, (float(lw) - 0.5) / (float(lw) + 0.5))
     w = div(add(div(add(w, w), lpx), _const(rsqpi, z.hi)), lpx)
-    return small, m, fence(mul(_exp_neg_sq(x), w))
+    e = _exp_neg_sq(x)
+    return small, m, fence(mul(e, w)), e
 
 
 def erf(a: Pair) -> Pair:
@@ -663,7 +664,7 @@ def erf(a: Pair) -> Pair:
     The Maclaurin series (DLMF 7.6.1) for ``|a| < 1/2``, else
     ``sign(a) (1 - erfc(|a|))`` with `erfc` as there.
     """
-    small, m, w = _erf_parts(a)
+    small, m, w, _ = _erf_parts(a)
     one = _scalar(1.0, a.hi)
     big = sub(one, w)
     big = P(jnp.where(a.hi < 0, -big.hi, big.hi), jnp.where(a.hi < 0, -big.lo, big.lo))
@@ -686,7 +687,7 @@ def erfc(a: Pair) -> Pair:
     from the Maclaurin series. Results below the smallest normal number are
     the plain component value with ``lo = 0``.
     """
-    small, m, w = _erf_parts(a)
+    small, m, w, _ = _erf_parts(a)
     one, two = _scalar(1.0, a.hi), _scalar(2.0, a.hi)
     neg_a = a.hi < 0
     left = sub(two, w)
