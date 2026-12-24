@@ -314,12 +314,17 @@ def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
     flip = (a.hi < 0) & odd
     out = P(jnp.where(flip, -out.hi, out.hi), jnp.where(flip, -out.lo, out.lo))
     # The plain power settles inf, NaN, zero and negative bases with a
-    # fractional exponent (NaN); b == 0 and a == 1 give exactly 1.
-    naive = jnp.power(a.hi, b.hi + b.lo)
+    # fractional exponent (NaN); b == 0, a == 1 and (-1) ** (+-inf) give
+    # exactly 1. It cannot see an exponent whose fraction is only in lo, so
+    # that NaN is explicit.
+    naive = jnp.power(a.hi, b.hi)
+    frac_lo = fin & (a.hi < 0) & jnp.isfinite(b.hi) & ~whole
+    naive = jnp.where(frac_lo, jnp.nan, naive)
     out = _fixup(
         out, jnp.where(fin & (a.hi != 0) & ((a.hi > 0) | whole), out.hi, naive)
     )
-    one = (b.hi == 0) | ((a.hi == 1) & (a.lo == 0))
+    unit = (a.hi == 1) | ((a.hi == -1) & jnp.isinf(b.hi))
+    one = (b.hi == 0) | (unit & (a.lo == 0))
     return P(jnp.where(one, 1, out.hi), jnp.where(one, 0, out.lo))
 
 

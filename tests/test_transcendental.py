@@ -408,6 +408,17 @@ def test_pow_special_values_match_jax():
     np.testing.assert_array_equal(got, want)
 
 
+def test_pow_negative_base_edge_cases(dtype):
+    # The exponent's fraction can sit in lo alone; an infinite one is not odd.
+    tail = float(jnp.finfo(dtype).eps) / 8
+    x = DoubleWord(jnp.asarray([-2.0, -2.0, -2.0, -1.0, -1.0, -2.0], dtype))
+    hi = jnp.asarray([3.0, 2.0, 3.0, math.inf, -math.inf, math.inf], dtype)
+    y = DoubleWord(hi, jnp.asarray([tail, tail, 0.0, 0.0, 0.0, 0.0], dtype))
+    out = quax.quaxify(jax.lax.pow)(x, y)
+    want = [math.nan, math.nan, -8.0, 1.0, 1.0, math.inf]
+    np.testing.assert_array_equal(np.asarray(out.hi), want)
+
+
 def test_pow_grad(dtype):
     rng = np.random.default_rng(22)
     x = random_dw(rng, 8, dtype, 0.5, 2.0)
