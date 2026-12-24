@@ -574,6 +574,15 @@ def dynamic_update_slice_dw(
     return DoubleWord(prims.linear(lax.dynamic_update_slice_p, x.leaf, u, *idx))
 
 
+@quax.register(lax.dynamic_update_slice_p)
+def dynamic_update_slice_array_dw(
+    x: ArrayLike, update: DoubleWord, /, *indices: ArrayLike | DoubleInt
+) -> DoubleWord:
+    # Into a plain array, as the transpose of `dynamic_slice` writes into zeros.
+    xd = DoubleWord(_lift(x, update.component_dtype))
+    return dynamic_update_slice_dw(xd, update, *indices)
+
+
 # ---------------------------------------------------------------------------
 # Indexing with arrays: gather and scatter
 
@@ -668,7 +677,12 @@ def _scatter_targets(
         start_indices_batching_dims=dn.scatter_indices_batching_dims,
     )
     ids = jnp.arange(math.prod(shape), dtype=jnp.int32).reshape(shape)
-    return lax.gather(ids, idx, gdn, tuple(sizes), mode=params["mode"], fill_value=-1)
+    # A gather clamps every mode but FILL_OR_DROP, while a scatter drops
+    # out-of-bounds updates in every mode but CLIP.
+    clip = lax.GatherScatterMode.CLIP
+    drop = lax.GatherScatterMode.FILL_OR_DROP
+    mode = clip if lax.GatherScatterMode.from_any(params["mode"]) == clip else drop
+    return lax.gather(ids, idx, gdn, tuple(sizes), mode=mode, fill_value=-1)
 
 
 def _scatter_add(x: Operand, indices: Any, updates: Operand, **params: Any) -> Any:

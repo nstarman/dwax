@@ -205,6 +205,38 @@ def test_grad_through_indexing(dtype):
         assert max_rel_err(g, ref) < TOL[dtype]
 
 
+def test_grad_of_out_of_bounds_index_matches_jax(dtype):
+    # x[i] clamps an out-of-bounds index, and its gradient drops it.
+    i = jnp.asarray([1, 7, -1, 1])
+
+    def f(x):
+        return jnp.sum(x[i] * x[i] * jnp.arange(1.0, 5.0, dtype=dtype))
+
+    a = jnp.arange(4.0, dtype=dtype)
+    want = np.asarray(jax.grad(f)(a))
+    inside = quax.quaxify(jax.grad(f))(DoubleWord(a))
+    outside = jax.grad(lambda x: quax.quaxify(f)(x).hi)(DoubleWord(a))
+    for g in (inside, outside):
+        np.testing.assert_array_equal(np.asarray(g.hi), want)
+
+
+def test_grad_through_dynamic_slice_and_joins(dtype):
+    x = random_dw(np.random.default_rng(22), 6, dtype)
+    i = jnp.asarray(2)
+
+    def f(x):
+        a = jax.lax.dynamic_slice(x, (i,), (3,))
+        b = jnp.concatenate([jnp.roll(x, 1), x[:2]])
+        return jnp.sum(a * a) + x[i] * x[i] + jnp.sum(b * b)
+
+    ref = [k * v for k, v in zip([4, 4, 6, 4, 4, 2], to_dec(x), strict=True)]
+    inside = jax.jit(quax.quaxify(jax.grad(f)))(x)
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x).hi))(x)
+    for g in (inside, outside):
+        assert isinstance(g, DoubleWord)
+        assert max_rel_err(g, ref) < TOL[dtype]
+
+
 def test_vmap_segment_sum(dtype):
     x = random_dw(np.random.default_rng(21), 12, dtype)
     d = to_dec(x).reshape(3, 4)
