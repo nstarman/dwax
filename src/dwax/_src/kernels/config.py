@@ -63,7 +63,7 @@ def kernel_mode(mode: KernelMode, /) -> Iterator[None]:
 
 
 def has_triton() -> bool:
-    """Whether this JAX has Pallas's Triton backend, removed in JAX 0.12.1."""
+    """Whether this JAX has Pallas's Triton backend, removed in JAX 0.12.2."""
     try:
         importlib.import_module("jax.experimental.pallas.triton")
     except ImportError:

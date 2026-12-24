@@ -233,7 +233,7 @@ def _on_hardware(call=_call):
 @pytest.mark.gpu
 @pytest.mark.skipif(BACKEND not in ("gpu", "cuda", "rocm"), reason="needs a GPU")
 def test_gpu():
-    # Mosaic GPU is NVIDIA only; JAX < 0.12.1 has Triton for AMD.
+    # Mosaic GPU is NVIDIA only; JAX < 0.12.2 has Triton for AMD.
     amd = "amd" in jax.devices()[0].device_kind.lower() or BACKEND == "rocm"
     _on_hardware(_call if amd else _call_mosaic_gpu)
 

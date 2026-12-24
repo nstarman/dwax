@@ -2,7 +2,7 @@
 """The matmul and sum kernels for NVIDIA GPUs, on Pallas's Mosaic GPU backend.
 
 Mosaic GPU does not compile the `pl.pallas_call` kernels that TPU (and, up to
-JAX 0.12.0, Triton) use: a kernel is a `plgpu.kernel`, one Pallas thread is a
+JAX 0.12.1, Triton) use: a kernel is a `plgpu.kernel`, one Pallas thread is a
 warpgroup of 128 lanes, and every array in it has a layout saying which lane
 holds which element. So these are separate kernels, not a new backend for the
 existing ones. They use the same arithmetic (`_common`).

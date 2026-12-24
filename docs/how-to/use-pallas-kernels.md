@@ -33,7 +33,7 @@ print(
 
 On an NVIDIA GPU or a TPU this compiles the kernel; on a CPU it runs it through
 Pallas's interpreter, which is slow and meant for testing. AMD GPUs use Pallas's
-Triton backend, which JAX removed in 0.12.1; from then on they get the reference
+Triton backend, which JAX removed in 0.12.2; from then on they get the reference
 implementation. `dwax.set_kernel_mode("auto")` goes back to the default, which
 uses the `jax.numpy` reference implementation everywhere for now.
 
@@ -142,7 +142,7 @@ matches the `quax.quaxify` kernel above.
 
 ### On an NVIDIA GPU
 
-Since JAX 0.12.1, Pallas compiles for GPUs only through its Mosaic GPU backend,
+Since JAX 0.12.2, Pallas compiles for GPUs only through its Mosaic GPU backend,
 and only kernels written with `plgpu.kernel`, not `pl.pallas_call`. The dwax
 part is the same: build a `Pair` or a `DoubleWord` from the refs, compute, and
 write the two words back. This kernel runs `f_pair` from above on 128 elements
