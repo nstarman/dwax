@@ -7,14 +7,14 @@ component dtype; [Errors and warnings](errors.md) has the message.
 
 ## `DoubleWord`
 
-| Kind        | Operations                                                                                                                                                                                      |
-| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`                                                                                     |
-| Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `jax.nn.sigmoid` (`lax.logistic`) (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                           |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                        |
-| Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum` |
-| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`                        |
-| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                               |
+| Kind        | Operations                                                                                                                                                                                                                                                                                      |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`                                                                                                                                                                                     |
+| Functions   | `exp`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `jax.nn.sigmoid` (`lax.logistic`) (a few `u²`), `floor`, `ceil`, `clip` (exact)                                                                                                                                                           |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                        |
+| Reductions  | `sum` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                 |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set` and `.at[].add` (scatter; repeated indices are summed as a pairwise tree) |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`                                                                                                                                                                               |
 
 `u` is the unit roundoff of the component dtype.
 
@@ -60,7 +60,8 @@ but only at the precision of the constant they use; see
 
 - Other transcendental functions: `tan`, `tanh`, and so on. Each needs its own
   double-word algorithm.
-- Indexing with arrays (gather and scatter).
+- Scatter with another combiner: `.at[].mul`, `.at[].max`, `.at[].apply`, and so
+  on.
 - `jax.checkpoint`.
 - `jax.jacfwd`, `jax.jacrev` and `jax.hessian`.
 - `eqx.filter_jit`: use `jax.jit`.

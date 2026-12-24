@@ -43,6 +43,12 @@ shown in angle brackets, as `<mode>`.
     that check and fails later, at compile time, with JAX's
     `ValueError: Cannot lower jaxpr with verifier errors`.
 
+### `NotImplementedError`
+
+`DoubleWord does not support .at[].apply; gather, apply, then .set`
+:   **When.** `x.at[idx].apply(f)` on a `DoubleWord` under `quaxify`.
+    **Fix.** Gather `x[idx]`, apply `f`, and write it back with `.at[idx].set`.
+
 ## `DoubleInt`
 
 ### `RuntimeError`
