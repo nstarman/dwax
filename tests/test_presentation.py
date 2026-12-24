@@ -132,3 +132,33 @@ def test_out_of_range_wider_doubleword_lifts_to_inf_or_zero(val):
         want = float(np.float32(val))
     assert float(y.hi[0]) == want
     assert float(y.lo[0]) == 0.0
+
+
+@pytest.mark.usefixtures("x64")
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_to_float_widens_under_jit(jit):
+    x = random_dw(np.random.default_rng(1), 64, jnp.float32)
+    f = jax.jit(DoubleWord.to_float) if jit else DoubleWord.to_float
+    y = f(x)
+    assert y.dtype == jnp.float64
+    # The same float64 sum as to_numpy, but traceable.
+    np.testing.assert_array_equal(np.asarray(y), x.to_numpy())
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_to_float_narrow_rounds(jit):
+    x = random_dw(np.random.default_rng(2), 64, jnp.float32)
+    f = (
+        jax.jit(lambda x: x.to_float(jnp.float16))
+        if jit
+        else (lambda x: x.to_float(jnp.float16))
+    )
+    y = f(x)
+    assert y.dtype == jnp.float16
+    np.testing.assert_array_equal(np.asarray(y), np.asarray(x.hi).astype(np.float16))
+    assert x.to_float().dtype == jnp.float32  # no x64: the presented dtype
+
+
+def test_to_float_rejects_integers():
+    with pytest.raises(TypeError, match="floating"):
+        DoubleWord(jnp.ones(2, jnp.float32)).to_float(jnp.int32)
