@@ -8,9 +8,12 @@ reads a large elementwise graph. With a fence after each double-word
 operation, each operation is one fusion.
 
 `lax.optimization_barrier` fences on accelerators, but XLA:CPU expands
-barriers before fusion. There the fence is a conditional, which XLA cannot
-fuse across. Inside Pallas kernels (Triton, Mosaic) it is an identity: there
-is no XLA fusion there (see `kernels.barrier`).
+barriers before fusion. There the fence is a while loop whose condition is
+false (unless ``hi[0]`` is NaN), which XLA cannot fuse across. A loop rather
+than a conditional: a conditional's branch that returns its operand makes XLA
+copy both words on every operation, while a loop's carry stays in place.
+Inside Pallas kernels (Triton, Mosaic) it is an identity: there is no XLA
+fusion there (see `kernels.barrier`).
 """
 
 __all__ = ("fence", "fence_p")
@@ -45,17 +48,20 @@ def _renormalize(hi: Any, lo: Any) -> tuple[Any, Any]:
     return jnp.where(same, s, hi), jnp.where(same, e, lo)
 
 
-def _keep(hi: Any, lo: Any) -> tuple[Any, Any]:
-    return hi, lo
-
-
 def _cpu(hi: Any, lo: Any) -> list[Any]:
-    # The branch is data-dependent (``hi[0]`` is NaN), so XLA cannot simplify
-    # the conditional away. Both branches return the pair unchanged.
+    # The condition is data-dependent (``hi[0]`` is NaN), so XLA cannot remove
+    # the loop. It runs at most once, and its body returns the pair unchanged.
     if hi.size == 0:
         return [hi, lo]
-    h0 = hi.ravel()[0]
-    return list(lax.cond(jnp.isnan(h0), _renormalize, _keep, hi, lo))
+
+    def cond(c: tuple[Any, Any, Any]) -> Any:
+        return jnp.isnan(c[0].ravel()[0]) & (c[2] == 0)
+
+    def body(c: tuple[Any, Any, Any]) -> tuple[Any, Any, Any]:
+        return (*_renormalize(c[0], c[1]), c[2] + 1)
+
+    hi, lo, _ = lax.while_loop(cond, body, (hi, lo, jnp.zeros((), jnp.int32)))
+    return [hi, lo]
 
 
 def _barrier(hi: Any, lo: Any) -> list[Any]:

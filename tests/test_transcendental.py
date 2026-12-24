@@ -3,6 +3,7 @@
 
 import decimal
 import math
+import re
 from decimal import Decimal
 
 import jax
@@ -169,8 +170,8 @@ def test_composed_under_jit_runs():
 
 @pytest.mark.parametrize("first", [1.0, math.nan], ids=["plain", "nan-first"])
 def test_fence_is_identity(first):
-    # On CPU the fence is a conditional on ``hi[0]`` being NaN; both branches
-    # must return the pair bit for bit, signed zeros and specials included.
+    # On CPU the fence is a loop that runs once if ``hi[0]`` is NaN; either way
+    # it must return the pair bit for bit, signed zeros and specials included.
     hi = jnp.asarray(
         [first, -0.0, 0.0, math.inf, -math.inf, math.nan, 1.0], jnp.float32
     )
@@ -270,7 +271,7 @@ def test_bfloat16_components(name):
 
 
 def test_fence_identity_on_unusual_pairs():
-    # hi[0] is NaN, so on CPU the renormalising branch runs; it must keep
+    # hi[0] is NaN, so on CPU the renormalising loop body runs; it must keep
     # subnormal parts too.
     hi = jnp.asarray([math.nan, 1.0, math.inf, math.inf, math.nan, 1 + 2**-23, 1e-40])
     lo = jnp.asarray([0.0, 1.0, 1e30, math.nan, 1.0, 2**-24, 1e-45])
@@ -282,11 +283,28 @@ def test_fence_identity_on_unusual_pairs():
         )
 
 
+@pytest.mark.skipif(jax.default_backend() != "cpu", reason="the CPU fence")
+def test_cpu_fence_copies_nothing():
+    # A conditional branch that returned its operand made XLA copy both words
+    # after every operation. Only a loop body, which runs only when hi[0] is
+    # NaN, may copy an array now.
+    x = DoubleWord.from_numpy(np.linspace(1.0, 2.0, 4096))
+    text = jax.jit(quax.quaxify(lambda x: x * x + x)).lower(x).compile().as_text()
+    bodies = set(re.findall(r"body=(%[\w.]+)", text))
+    copying = {
+        block.strip().split(" ", 1)[0]
+        for block in text.split("\n\n")
+        if re.search(r"f32\[\d+\]\S* copy\(", block)
+    }
+    assert bodies
+    assert copying <= bodies
+
+
 def test_fence_transforms():
     from dwax._src.fence import fence_p  # noqa: PLC0415
 
     h, lo = jnp.arange(4.0), jnp.zeros(4)
-    # Mixed batch dims under jit (the CPU branches must agree on shapes).
+    # Mixed batch dims under jit (the CPU loop carry must keep its shapes).
     f = jax.jit(jax.vmap(fence_p.bind, in_axes=(0, None)))
     out = f(jnp.ones((3, 4)), lo)
     assert [o.shape for o in out] == [(3, 4), (3, 4)]
