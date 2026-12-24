@@ -46,9 +46,13 @@ def lint(s: nox.Session, /) -> None:
 @session(uv_groups=["lint"], reuse_venv=True)
 def precommit(s: nox.Session, /) -> None:
     """Run the pre-commit hooks (via prek)."""
-    # Not a real commit -- no-commit-to-branch would always fail here.
+    # Not a real commit -- no-commit-to-branch would always fail here. And
+    # graphify-update fails whenever the committed graph is behind the code,
+    # which is routine: commits made on macOS and Windows do not rebuild it.
     # Merge into any SKIP already set, rather than clobber it.
-    skip = ",".join(filter(None, [os.environ.get("SKIP"), "no-commit-to-branch"]))
+    skip = ",".join(
+        filter(None, [os.environ.get("SKIP"), "no-commit-to-branch", "graphify-update"])
+    )
     s.run("prek", "run", "--all-files", *s.posargs, env={"SKIP": skip})
 
 

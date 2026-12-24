@@ -105,3 +105,30 @@ pre-commit run -a
 ```
 
 to check all files.
+
+# The code graph
+
+`graphify-out/graph.json` is a
+[graphify](https://github.com/Graphify-Labs/graphify) map of `src/`: its symbols
+and the links between them. AI assistants query it instead of grepping, and you
+can too. Extraction is local tree-sitter parsing, with no model call.
+
+```bash
+uv tool install "graphifyy==0.9.119"      # the version pinned in .pre-commit-config.yaml
+graphify query "how are reductions fenced" # a scoped subgraph for a question
+graphify explain "DoubleWord"             # one symbol and its neighbours
+graphify path "DoubleWord" "two_prod"     # how two things connect
+```
+
+- **On Linux**, the `graphify-update` commit hook rebuilds the graph. Like a
+  formatter, it stops the commit if the graph changed:
+  `git add graphify-out/graph.json` and commit again.
+- **On macOS and Windows**, the hook does not rebuild, because graphify builds a
+  slightly different graph there. If you rebuild to query current code, run
+  `git restore graphify-out/graph.json` before you commit.
+- A weekly job rebuilds the graph on Linux and opens a pull request if it
+  drifted. Close and reopen that pull request to start its checks.
+- To commit without rebuilding, use `SKIP=graphify-update git commit ...`.
+- The hook also registers a git merge driver for the graph, so that two branches
+  which both changed it merge cleanly. If it conflicts anyway, rebuild it:
+  `rm graphify-out/graph.json && PYTHONHASHSEED=0 graphify update . --force`.

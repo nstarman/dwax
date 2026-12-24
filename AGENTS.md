@@ -29,6 +29,36 @@ The full suite takes about ten minutes on a small machine, because most of it is
 XLA compiling. Run the files you touched first, and the full suite once at the
 end.
 
+## Code graph
+
+`graphify-out/graph.json` is a committed
+[graphify](https://github.com/Graphify-Labs/graphify) graph of `src/`: every
+symbol, the links between them, and the cluster each belongs to. It is built by
+tree-sitter, with no model call.
+
+- For a question about this codebase, query the graph **before** your first
+  grep, glob or source-file read, and then read only the lines it located. Put
+  this rule in every subagent prompt that explores the code.
+  - `graphify query "<question>"`: a scoped subgraph for a plain-language
+    question
+  - `graphify explain "<symbol>"`: one symbol and its neighbours
+  - `graphify path "<A>" "<B>"`: how two things connect
+- If `graphify` is not installed, run it as
+  `uvx --python 3.12 --from graphifyy==0.9.119 graphify ...`.
+- It covers `src/` only. Grep `tests/` and `docs/` for where a symbol is tested
+  or documented.
+- It cannot see dispatch. A `quax.register` rule is linked to what it calls, not
+  to the `jax.lax` primitive that reaches it, so grep `rules.py` and
+  `int_rules.py` for the primitive's name.
+- After changing code, rebuild it with
+  `PYTHONHASHSEED=0 graphify update . --force`. On Linux the commit hook does
+  this; on macOS and Windows do not commit a rebuild, because the graph differs
+  slightly by platform.
+- Never read, review or hand-merge `graph.json` itself.
+
+Installing it, and the merge driver:
+[.github/CONTRIBUTING.md](.github/CONTRIBUTING.md#the-code-graph).
+
 ## Architecture
 
 The arithmetic is written once and reached through three public layers
