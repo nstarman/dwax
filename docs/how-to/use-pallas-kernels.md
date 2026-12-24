@@ -34,9 +34,8 @@ print(
 On an NVIDIA GPU or a TPU this compiles the kernel; on a CPU it runs it through
 Pallas's interpreter, which is slow and meant for testing. AMD GPUs use Pallas's
 Triton backend, which JAX removed in 0.12.1; from then on they get the reference
-implementation. `dwax.set_kernel_mode("auto")`
-goes back to the default, which uses the `jax.numpy` reference implementation
-everywhere for now.
+implementation. `dwax.set_kernel_mode("auto")` goes back to the default, which
+uses the `jax.numpy` reference implementation everywhere for now.
 
 To use the kernels for one block of code only, use the context manager:
 
@@ -98,7 +97,8 @@ y = dwax.DoubleWord(hi, lo)
 ```
 
 Drop `interpret=True` on a TPU. An NVIDIA GPU needs a different entry point; see
-[On an NVIDIA GPU](#on-an-nvidia-gpu) below. Let's check the result against float64:
+[On an NVIDIA GPU](#on-an-nvidia-gpu) below. Let's check the result against
+float64:
 
 ```python
 xn = x.to_numpy()
@@ -180,8 +180,9 @@ Two choices there matter:
   functions are large graphs, and one `pair.exp` takes about a minute to lower
   that way, against under a second with lane semantics.
 - **Store with `plgpu.store(..., optimized=False)`.** The refs of a
-  `plgpu.kernel` are in global memory, where JAX 0.12 rejects `ref[...] = value`.
-  Older JAX has no `plgpu.store`; write `out_hi_ref[block] = y.hi` there.
+  `plgpu.kernel` are in global memory, where JAX 0.12 rejects
+  `ref[...] = value`. Older JAX has no `plgpu.store`; write
+  `out_hi_ref[block] = y.hi` there.
 
 ### Things to know
 

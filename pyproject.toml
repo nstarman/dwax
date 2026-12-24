@@ -87,7 +87,7 @@ lint = [
 ]
 nox = ["nox>=2025.11.12", "nox-uv>=0.6.3"]
 test = [
-  "absl-py>=2.0", # Pallas's Mosaic GPU backend imports it in older JAX
+  "absl-py>=2.0",                                   # Pallas's Mosaic GPU backend imports it in older JAX
   "numpy>=2.0",
   "pytest>=9.0.0",
   "pytest-cov>= 6.2.1",

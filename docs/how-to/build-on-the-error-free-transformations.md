@@ -65,8 +65,8 @@ print(pair.to_numpy(d2) - exact)  # -6.821210263296962e-13
 To change it for the whole process, call
 `eft.set_two_prod_algorithm("veltkamp")`. The choice is part of `jax.jit`'s
 cache key, so a function traced under one algorithm is traced again under the
-other. Do not use Veltkamp inside GPU kernels, which contract multiply-adds
-by default.
+other. Do not use Veltkamp inside GPU kernels, which contract multiply-adds by
+default.
 
 ## Keep XLA from undoing the algorithm
 

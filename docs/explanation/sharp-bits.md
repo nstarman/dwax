@@ -8,8 +8,8 @@ compiler rewrites break them, and `dwax` defends against each. The probes in
 [How to check dwax on a new backend](../how-to/check-a-new-backend.md) before
 trusting results on a GPU, TPU or Apple GPU.
 
-**FMA contraction.** LLVM (behind XLA:CPU, XLA:GPU, Triton and Mosaic GPU) may fuse a
-rounded product into a following add or subtract. That breaks Dekker's
+**FMA contraction.** LLVM (behind XLA:CPU, XLA:GPU, Triton and Mosaic GPU) may
+fuse a rounded product into a following add or subtract. That breaks Dekker's
 TwoProduct, which subtracts the rounded product back off. On x86,
 `jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
 20% of elements (23% of a million standard-normal float32 triples, JAX 0.10.2 on
@@ -25,8 +25,9 @@ and an error term rounded at most twice (the bound is in
 two where a partial product would otherwise overflow or flush to zero. The exact
 Veltkamp version, which relies on a select trick that is verified on XLA:CPU
 only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
-inside Triton or Mosaic GPU kernels, which contract multiply-adds by default. The choice is
-part of JAX's cache keys, so jitted functions re-trace when it changes.
+inside Triton or Mosaic GPU kernels, which contract multiply-adds by default.
+The choice is part of JAX's cache keys, so jitted functions re-trace when it
+changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
