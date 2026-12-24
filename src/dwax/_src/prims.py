@@ -298,6 +298,9 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "logistic": transcendental.logistic,
     "sin": transcendental.sin,
     "cos": transcendental.cos,
+    "erf": transcendental.erf,
+    "erfc": transcendental.erfc,
+    "erf_deriv": transcendental.erf_deriv,  # 2/sqrt(pi) exp(-x**2): erf's tangent
     "floor": transcendental.floor,
 }
 
@@ -358,6 +361,12 @@ class Elementwise(HiPrim):
                 return mul(elementwise("cos", x), t[0])
             case "cos":
                 return neg(mul(elementwise("sin", x), t[0]))
+            case "erf":
+                return mul(elementwise("erf_deriv", x), t[0])
+            case "erfc":
+                return neg(mul(elementwise("erf_deriv", x), t[0]))
+            case "erf_deriv":  # -2x out
+                return mul(neg(mul(add(x, x), out)), t[0])
             case "sqrt":
                 return div(t[0], add(out, out))
             case "ipow":

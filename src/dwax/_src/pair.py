@@ -17,6 +17,8 @@ __all__ = (
     "div",
     "dot_general",
     "eq",
+    "erf",
+    "erfc",
     "exp",
     "expm1",
     "floor",
@@ -568,6 +570,34 @@ def cos(x: Pair, /) -> Pair:
 
     """
     return _unary(transcendental.cos, x)
+
+
+def erf(x: Pair, /) -> Pair:
+    """``erf(x)``, a few ``u**2`` relative, near zero included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.erf(pair.from_float(1e-3))
+    >>> float(pair.to_numpy(x))
+    0.0011283787909692373
+
+    """
+    return _unary(transcendental.erf, x)
+
+
+def erfc(x: Pair, /) -> Pair:
+    """``erfc(x) = 1 - erf(x)``, a few ``u**2`` relative, the far tail included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.erfc(pair.from_float(5.0))
+    >>> float(pair.to_numpy(x))
+    1.5374597944280363e-12
+
+    """
+    return _unary(transcendental.erfc, x)
 
 
 def floor(x: Pair, /) -> Pair:

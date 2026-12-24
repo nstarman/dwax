@@ -1,7 +1,10 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""Elementary functions: exp, expm1, log, log1p, log2, sin, cos, floor, ceil, clip."""
+"""Elementary functions: exp, expm1, log, log1p, log2, sin, cos, erf, erfc, floor,
+ceil, clip.
+"""
 
 import decimal
+import functools
 import math
 from decimal import Decimal
 
@@ -11,7 +14,7 @@ import numpy as np
 import pytest
 import quax
 
-from dwax import DoubleWord
+from dwax import DoubleWord, pair
 from dwax._src.fence import fence
 from dwax._src.ops import Pair
 
@@ -102,6 +105,8 @@ SPECIAL = [math.inf, -math.inf, 1000.0, -1000.0, 0.0, -1.0, math.nan, -0.0, 1e-3
         jnp.floor,
         jnp.ceil,
         jax.nn.sigmoid,
+        jax.scipy.special.erf,
+        jax.scipy.special.erfc,
     ],
     ids=lambda f: f.__name__,
 )
@@ -436,3 +441,153 @@ def test_pow_grad(dtype):
         assert isinstance(gx, DoubleWord)
         assert max_rel_err(gx, ref_x) < FTOL[dtype] * 10
         assert max_rel_err(gy, ref_y) < FTOL[dtype] * 10
+
+
+# ---------------------------------------------------------------------------
+# erf and erfc
+
+
+@functools.cache
+def _pi(prec: int) -> Decimal:
+    """pi to `prec` digits (the recipe in the `decimal` docs)."""
+    with decimal.localcontext() as ctx:
+        ctx.prec = prec + 2
+        three = Decimal(3)
+        lasts, t, s, n, na, d, da = 0, three, 3, 1, 0, 0, 24
+        while s != lasts:
+            lasts = s
+            n, na = n + na, na + 8
+            d, da = d + da, da + 32
+            t = (t * n) / d
+            s += t
+        return +s
+
+
+def _erf_erfc(x: Decimal) -> tuple[Decimal, Decimal]:
+    """``(erf x, erfc x)`` to about 60 digits, erfc's far tail included.
+
+    The all-positive series ``erf x = 2/sqrt(pi) exp(-x**2) sum_n 2**n x**(2n+1)
+    / (1 3 ... (2n+1))`` (DLMF 7.6.2), carried with enough extra digits that
+    ``1 - erf`` keeps 60 of them.
+    """
+    with decimal.localcontext() as ctx:
+        ctx.prec = 70 + int(x * x / Decimal("2.3"))
+        a = abs(x)
+        s = term = a
+        n = 0
+        while term > s * Decimal(10) ** -ctx.prec:
+            n += 1
+            term = term * 2 * a * a / (2 * n + 1)
+            s += term
+        e = 2 / _pi(ctx.prec).sqrt() * (-a * a).exp() * s
+        erf = e if x >= 0 else -e
+        return +erf, +(1 - erf)
+
+
+def _erf_grid(dtype, which):
+    """A dense grid with genuinely non-zero `lo`, both signs, the tail and near 0."""
+    rng = np.random.default_rng(30)
+    # erfc keeps its u**2 accuracy until it nears tiny / u**2 (float32 words:
+    # erfc(7) ~ 4e-23; float64: erfc(25) ~ 1e-273); past that lo underflows.
+    top = 6.9 if dtype == jnp.float32 else 25.0
+    tiny = 1e-20 if dtype == jnp.float32 else 1e-200
+    near0 = np.geomspace(tiny, 0.6, 200)
+    parts = [np.linspace(-6.0, top if which == "erfc" else 6.0, 1001), near0, -near0]
+    a = np.concatenate(parts).astype(jnp.dtype(dtype))
+    a = a[a != 0]  # erf(0) = 0: no relative error
+    tail = rng.uniform(-0.5, 0.5, a.size) * np.spacing(a.astype(np.float64)) / 2
+    return DoubleWord.from_parts(jnp.asarray(a), jnp.asarray(tail, dtype))
+
+
+@pytest.mark.parametrize("which", ["erf", "erfc"])
+def test_erf_erfc_accuracy(dtype, which):
+    # A few u**2 relative on a dense grid: erf near 0, erfc in its tail.
+    f = {"erf": jax.scipy.special.erf, "erfc": jax.scipy.special.erfc}[which]
+    x = _erf_grid(dtype, which)
+    got = jax.jit(quax.quaxify(f))(x)
+    i = 0 if which == "erf" else 1
+    ref = np.vectorize(lambda d: _erf_erfc(d)[i], otypes=[object])(to_dec(x))
+    u2 = float(jnp.finfo(dtype).eps / 2) ** 2
+    assert max_rel_err(got, ref) < 10 * u2
+
+
+@pytest.mark.parametrize("which", ["erf", "erfc"])
+def test_erf_erfc_lax_and_pair(dtype, which):
+    # jax.lax.erf / erfc bind the same primitives; dwax.pair runs the same code.
+    x = random_dw(np.random.default_rng(31), 32, dtype, -3.0, 3.0)
+    via_lax = quax.quaxify(getattr(jax.lax, which))(x)
+    via_scipy = quax.quaxify(getattr(jax.scipy.special, which))(x)
+    via_pair = getattr(pair, which)(Pair(x.hi, x.lo))
+    for out in (via_lax, via_pair):
+        np.testing.assert_array_equal(np.asarray(out.hi), np.asarray(via_scipy.hi))
+        np.testing.assert_array_equal(np.asarray(out.lo), np.asarray(via_scipy.lo))
+
+
+@pytest.mark.parametrize("which", ["erf", "erfc"])
+def test_erf_erfc_special_values_bitwise(dtype, which):
+    # +-inf, NaN and +-0 (and far tails) match jax.lax bit for bit.
+    f = getattr(jax.lax, which)
+    a = jnp.asarray([math.inf, -math.inf, math.nan, 0.0, -0.0, 1e30, -1e30], dtype)
+    got = jax.jit(quax.quaxify(f))(DoubleWord(a))
+    want = np.asarray(f(a))
+    hi, lo = np.asarray(got.hi), np.asarray(got.lo)
+    np.testing.assert_array_equal(np.isnan(hi), np.isnan(want))
+    ok = ~np.isnan(want)
+    itype = {jnp.float32: np.uint32, jnp.float64: np.uint64}[dtype]
+    np.testing.assert_array_equal(hi[ok].view(itype), want[ok].view(itype))
+    np.testing.assert_array_equal(lo, np.zeros_like(lo))
+
+
+def _erf_deriv_ref(which, d):
+    g = 2 / _pi(80).sqrt() * (-d * d).exp()
+    return g if which == "erf" else -g
+
+
+@pytest.mark.parametrize("which", ["erf", "erfc"])
+def test_erf_erfc_derivatives_both_orders(dtype, which):
+    f = getattr(jax.scipy.special, which)
+    x = random_dw(np.random.default_rng(32), 16, dtype, -4.0, 4.0)
+    ref = [_erf_deriv_ref(which, d) for d in to_dec(x)]
+    ones = DoubleWord(jnp.ones(16, dtype))
+
+    def total(x):
+        return jnp.sum(f(x))
+
+    # Outside quaxify: dwax's rule, 2/sqrt(pi) exp(-x**2) to a few u**2.
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(total)(x).hi))(x)
+    _, tangent = jax.jvp(quax.quaxify(f), (x,), (ones,))
+    for g in (outside, tangent):
+        assert isinstance(g, DoubleWord)
+        assert max_rel_err(g, ref) < FTOL[dtype]
+    # Inside quaxify: JAX's own rule, whose 2/sqrt(pi) is rounded to the
+    # component dtype, so about u (see the sharp bits in supported.md).
+    # From JAX 0.12 that rule splits x by its bits, which a DoubleWord refuses.
+    grad_inside = jax.jit(quax.quaxify(jax.grad(total)))
+    jvp_inside = quax.quaxify(lambda x, t: jax.jvp(f, (x,), (t,)))
+    if "bitcast_convert_type" in str(jax.make_jaxpr(jax.grad(f))(1.0)):
+        with pytest.raises(RuntimeError, match="No dwax rule for this primitive"):
+            grad_inside(x)
+        with pytest.raises(RuntimeError, match="No dwax rule for this primitive"):
+            jvp_inside(x, ones)
+        return
+    inside = grad_inside(x)
+    _, tangent_in = jvp_inside(x, ones)
+    rough = float(jnp.finfo(dtype).eps)
+    for g in (inside, tangent_in):
+        assert isinstance(g, DoubleWord)
+        assert max_rel_err(g, ref) < rough
+
+
+def test_erf_second_derivative(dtype):
+    # d2 erf / dx2 = -2x 2/sqrt(pi) exp(-x**2), through erf_deriv's own rule.
+    x = random_dw(np.random.default_rng(33), 8, dtype, 0.2, 3.0)
+
+    def h(x):
+        return quax.quaxify(lambda x: jnp.sum(jax.scipy.special.erf(x)))(x).hi
+
+    def g1(x):
+        return jnp.sum(quax.quaxify(lambda g: g)(jax.grad(h)(x)).hi)
+
+    g2 = jax.grad(g1)(x)
+    ref = [-2 * d * _erf_deriv_ref("erf", d) for d in to_dec(x)]
+    assert max_rel_err(g2, ref) < FTOL[dtype] * 10

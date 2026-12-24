@@ -202,6 +202,16 @@ def cos_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("cos", x)
 
 
+@quax.register(lax.erf_p, unwrap=DoubleWord)
+def erf_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("erf", x)
+
+
+@quax.register(lax.erfc_p, unwrap=DoubleWord)
+def erfc_dw(x: DW, /, **_: Any) -> DW:
+    return prims.elementwise("erfc", x)
+
+
 @quax.register(lax.floor_p, unwrap=DoubleWord)
 def floor_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("floor", x)
