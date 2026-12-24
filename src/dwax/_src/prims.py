@@ -276,7 +276,8 @@ class Elementwise(HiPrim):
                 return t[0] if n == 1 else mul(_scale(integer_pow(x, n - 1), n), t[0])
             case "max" | "min":
                 take_x = compare("ge" if op == "max" else "le", x, primals[1])
-                return select(take_x, t[0], t[1])
+                # select_n picks its first case where `take_x` is False.
+                return select(take_x, t[1], t[0])
         raise NotImplementedError(op)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
@@ -303,7 +304,7 @@ class Elementwise(HiPrim):
             case "max" | "min":
                 take_x = compare("ge" if op == "max" else "le", args[0], args[1])
                 zero = _zero_like(_ty(g))
-                return (select(take_x, g, zero), select(take_x, zero, g))
+                return (select(take_x, zero, g), select(take_x, g, zero))
             case _:  # unary: linear in its tangent, so transpose = same map
                 return (self._tangent(args, out, [g]),)
 

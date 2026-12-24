@@ -175,3 +175,32 @@ def test_vmap_scan_carry_from_plain_input():
     np.testing.assert_allclose(
         out.to_numpy(np.float64), ((3 * xd - 2) * xd + 5) * xd + 1, rtol=1e-13
     )
+
+
+def _ints(g):
+    # quaxify(grad) of a sum of max is JAX's own rule: plain 0/1 arrays.
+    return [int(v) for v in (to_dec(g) if isinstance(g, DoubleWord) else g)]
+
+
+def test_max_min_derivatives_follow_the_winner(dtype):
+    rng = np.random.default_rng(9)
+    x = random_dw(rng, 32, dtype, lo=-1, hi=1)
+    y = random_dw(rng, 32, dtype, lo=-1, hi=1)
+    dx, dy = to_dec(x), to_dec(y)
+    for fn, pick in ((jnp.maximum, max), (jnp.minimum, min)):
+        ref_x = [1 if pick(a, b) == a else 0 for a, b in zip(dx, dy, strict=True)]
+
+        def f(x, y, fn=fn):
+            return jnp.sum(fn(x, y))
+
+        outside = jax.grad(lambda x, y, f=f: quax.quaxify(f)(x, y).hi, (0, 1))(x, y)
+        inside = quax.quaxify(jax.grad(f, (0, 1)))(x, y)
+        _, tangent = jax.jvp(
+            quax.quaxify(fn),
+            (x, y),
+            (DoubleWord(jnp.ones(32, dtype)), DoubleWord(jnp.zeros(32, dtype))),
+        )
+        for gx, gy in (outside, inside):
+            assert _ints(gx) == ref_x
+            assert _ints(gy) == [1 - r for r in ref_x]
+        assert _ints(tangent) == ref_x
