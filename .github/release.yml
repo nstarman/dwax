@@ -3,6 +3,9 @@ changelog:
     authors:
       - dependabot[bot]
       - pre-commit-ci[bot]
+  # A pull request goes in the first category that matches one of its labels.
+  # The labeler adds docs, tests, config and CI labels to any pull request that
+  # touches those files, so their categories come after the ones for its purpose.
   categories:
     - title: 💥 Breaking Changes
       labels:
@@ -28,11 +31,6 @@ changelog:
       labels:
         - "⚡️ Improve performance"
         - "🧵 Add / update multithreading / concurrency"
-    - title: 📝 Documentation
-      labels:
-        - "📝 Add / update documentation"
-        - "💡 Add / update source code comments"
-        - "📄 Add / update license"
     - title: 🎨♻️ Code Quality & Refactoring
       labels:
         - "🎨 Improve code structure / format"
@@ -41,29 +39,13 @@ changelog:
         - "🔥 Remove code or files"
         - "🚚 Move / rename resources"
         - "🗑️ Deprecate code"
-    - title: ✅ Testing
+    - title: ⬆️ Dependencies
       labels:
-        - "✅ Add / update / pass tests"
-        - "🧪 Add a failing test"
-        - "📸 Add / update snapshots"
-        - "🤡 Mock things"
-    - title: 🔧 Configuration & Dependencies
-      labels:
-        - "🔧 Add / update configuration"
         - "⬆️ Upgrade dependencies"
         - "⬇️ Downgrade dependencies"
         - "📌 Pin dependencies"
         - "➕ Add a dependency"
         - "➖ Remove a dependency"
-        - "🚩 Add / update / remove feature flags"
-    - title: 🏗️ Architecture & Infrastructure
-      labels:
-        - "🏗️ Architectural changes"
-        - "🧱 Infrastructure changes"
-        - "👷 Add / update CI build system"
-        - "💚 Fix CI build"
-        - "📦️ Add / update packages"
-        - "🍱 Add / update assets"
     - title: 🚀 Deployment & Releases
       labels:
         - "🚀 Deploy"
@@ -117,6 +99,29 @@ changelog:
         - "🚧 Work in progress"
         - "⚗️ Perform experiments"
         - "🧐 Data exploration / inspection"
+    - title: 🏗️ Architecture & Infrastructure
+      labels:
+        - "🏗️ Architectural changes"
+        - "🧱 Infrastructure changes"
+        - "👷 Add / update CI build system"
+        - "💚 Fix CI build"
+        - "📦️ Add / update packages"
+        - "🍱 Add / update assets"
+    - title: 📝 Documentation
+      labels:
+        - "📝 Add / update documentation"
+        - "💡 Add / update source code comments"
+        - "📄 Add / update license"
+    - title: ✅ Testing
+      labels:
+        - "✅ Add / update / pass tests"
+        - "🧪 Add a failing test"
+        - "📸 Add / update snapshots"
+        - "🤡 Mock things"
+    - title: 🔧 Configuration
+      labels:
+        - "🔧 Add / update configuration"
+        - "🚩 Add / update / remove feature flags"
     - title: 🍻 Miscellaneous
       labels:
         - "🍻 Write code drunkenly"

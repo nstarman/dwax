@@ -304,3 +304,12 @@
 - name: "⏱️ Run benchmarks"
   color: "d876e3"
   description: "Run benchmarks."
+
+# Dependabot adds these two to its pull requests
+- name: "dependencies"
+  color: "0366d6"
+  description: "Pull requests that update a dependency file."
+
+- name: "github_actions"
+  color: "000000"
+  description: "Pull requests that update GitHub Actions code."

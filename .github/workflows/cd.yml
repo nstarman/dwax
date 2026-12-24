@@ -17,7 +17,8 @@ concurrency:
   group: >-
     ${{ github.workflow }}-${{ github.event_name == 'push' && github.sha ||
     github.ref }}
-  cancel-in-progress: true
+  # Never cancel a release: a publish must not stop between TestPyPI and PyPI.
+  cancel-in-progress: ${{ github.event_name != 'release' }}
 
 env:
   FORCE_COLOR: 3
@@ -46,6 +47,7 @@ jobs:
     name: Publish to TestPyPI
     environment:
       name: testpypi
+      url: https://test.pypi.org/p/dwax
     permissions:
       id-token: write
     runs-on: ubuntu-latest
@@ -67,7 +69,9 @@ jobs:
   publish:
     needs: [test-publish]
     name: Publish to PyPI
-    environment: pypi
+    environment:
+      name: pypi
+      url: https://pypi.org/p/dwax
     permissions:
       id-token: write
     runs-on: ubuntu-latest

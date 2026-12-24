@@ -3,6 +3,9 @@ name: Sync labels
 on:
   workflow_dispatch:
   push:
+    # Only main: a branch must not rewrite the repository's labels before merge.
+    branches:
+      - main
     paths:
       - ".github/labels.yml"
 

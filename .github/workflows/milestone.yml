@@ -1,0 +1,28 @@
+name: Milestone
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, milestoned, demilestoned]
+
+permissions:
+  pull-requests: read
+
+jobs:
+  milestone:
+    name: Milestone Check
+    runs-on: ubuntu-latest
+    steps:
+      # Ask the API rather than the event, so a re-run sees the current milestone.
+      - name: The pull request has a milestone
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PULL:
+            repos/${{ github.repository }}/pulls/${{
+            github.event.pull_request.number }}
+        run: |
+          milestone=$(gh api "$PULL" --jq '.milestone.title // ""')
+          if [ -z "$milestone" ]; then
+            echo "::error::Set a milestone on this pull request."
+            exit 1
+          fi
+          echo "Milestone: $milestone"
