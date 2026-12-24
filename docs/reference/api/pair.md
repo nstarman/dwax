@@ -70,6 +70,8 @@
 
 ::: dwax.pair.logistic
 
+::: dwax.pair.pow
+
 ::: dwax.pair.sin
 
 ::: dwax.pair.cos

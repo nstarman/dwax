@@ -358,3 +358,81 @@ def test_log2_gradient(dtype):
         ln2 = Decimal(2).ln()
         ref = [1 / (d * ln2) for d in to_dec(x)]
     assert max_rel_err(g, ref) < FTOL[dtype]
+
+
+# ---------------------------------------------------------------------------
+# pow with a non-integer exponent
+
+
+def _dpow(a: Decimal, b: Decimal) -> Decimal:
+    with decimal.localcontext() as ctx:
+        ctx.prec = 80
+        if a < 0:  # integer b only
+            return (-1 if int(b) % 2 else 1) * (b * (-a).ln()).exp()
+        return (b * a.ln()).exp()
+
+
+@pytest.mark.parametrize(
+    ("lo", "hi", "b"), [(0.1, 10.0, -2.5), (0.5, 2.0, 1.37), (1.0, 1e3, 0.3333)]
+)
+def test_pow_scalar_exponent(dtype, lo, hi, b):
+    # |b ln a| stays below ~3 here, so the error is a few u**2.
+    x = random_dw(np.random.default_rng(20), 64, dtype, lo, hi)
+    bw = DoubleWord.from_numpy(np.float64(b), dtype)
+    out = jax.jit(quax.quaxify(lambda x, b: x**b))(x, bw)
+    bd = to_dec(bw)[()]
+    ref = np.vectorize(lambda v: _dpow(v, bd), otypes=[object])(to_dec(x))
+    assert max_rel_err(out, ref) < FTOL[dtype] * 4
+
+
+def test_pow_array_exponent_and_signs(dtype):
+    rng = np.random.default_rng(21)
+    b = random_dw(rng, 32, dtype, -3.0, 3.0)
+    out = jax.jit(quax.quaxify(lambda b: jnp.power(2.5, b)))(b)
+    ref = np.vectorize(lambda v: _dpow(Decimal("2.5"), v), otypes=[object])(to_dec(b))
+    assert max_rel_err(out, ref) < FTOL[dtype] * 4
+    # Negative bases with integral exponents take the parity's sign.
+    x = DoubleWord.from_numpy(np.array([-1.5, -1.5, -0.75, 2.0]), dtype)
+    y = DoubleWord.from_numpy(np.array([3.0, -2.0, 5.0, 0.5]), dtype)
+    out = quax.quaxify(jax.lax.pow)(x, y)
+    ref = [_dpow(a, b) for a, b in zip(to_dec(x), to_dec(y), strict=True)]
+    assert max_rel_err(out, ref) < FTOL[dtype]
+
+
+def test_pow_special_values_match_jax():
+    a = jnp.asarray([0.0, 0.0, 0.0, -2.0, 1.0, math.nan, math.inf, 4.0], jnp.float32)
+    b = jnp.asarray([2.5, -0.5, 0.0, 0.5, math.nan, 0.0, -0.5, math.inf], jnp.float32)
+    with np.errstate(all="ignore"):
+        got = np.asarray(quax.quaxify(jax.lax.pow)(DoubleWord(a), DoubleWord(b)).hi)
+        want = np.asarray(jax.lax.pow(a, b))
+    np.testing.assert_array_equal(got, want)
+
+
+def test_pow_negative_base_edge_cases(dtype):
+    # The exponent's fraction can sit in lo alone; an infinite one is not odd.
+    tail = float(jnp.finfo(dtype).eps) / 8
+    x = DoubleWord(jnp.asarray([-2.0, -2.0, -2.0, -1.0, -1.0, -2.0], dtype))
+    hi = jnp.asarray([3.0, 2.0, 3.0, math.inf, -math.inf, math.inf], dtype)
+    y = DoubleWord(hi, jnp.asarray([tail, tail, 0.0, 0.0, 0.0, 0.0], dtype))
+    out = quax.quaxify(jax.lax.pow)(x, y)
+    want = [math.nan, math.nan, -8.0, 1.0, 1.0, math.inf]
+    np.testing.assert_array_equal(np.asarray(out.hi), want)
+
+
+def test_pow_grad(dtype):
+    rng = np.random.default_rng(22)
+    x = random_dw(rng, 8, dtype, 0.5, 2.0)
+    y = random_dw(rng, 8, dtype, -2.0, 2.0)
+    dx, dy = to_dec(x), to_dec(y)
+    ref_x = [b * _dpow(a, b - 1) for a, b in zip(dx, dy, strict=True)]
+    ref_y = [_dpow(a, b) * a.ln() for a, b in zip(dx, dy, strict=True)]
+
+    def f(x, y):
+        return jnp.sum(x**y)
+
+    inside = jax.jit(quax.quaxify(jax.grad(f, (0, 1))))(x, y)
+    outside = jax.jit(jax.grad(lambda x, y: quax.quaxify(f)(x, y).hi, (0, 1)))(x, y)
+    for gx, gy in (inside, outside):
+        assert isinstance(gx, DoubleWord)
+        assert max_rel_err(gx, ref_x) < FTOL[dtype] * 10
+        assert max_rel_err(gy, ref_y) < FTOL[dtype] * 10

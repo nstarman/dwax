@@ -26,8 +26,8 @@
 - It does not extend range. The exponent is the component dtype's, so float32
   pairs overflow where float32 does. See
   [Sharp bits](../explanation/sharp-bits.md#range-is-the-component-dtypes).
-- It does not cover every function: `tanh`, `tan`, non-integer powers, `jnp.max`
-  and array indexing on a `DoubleWord` are among those not yet supported. See
+- It does not cover every function: `tanh`, `tan` and array indexing on a
+  `DoubleWord` are among those not yet supported. See
   [Supported operations](../reference/supported.md).
 - It does not work with `eqx.filter_jit` or with `jacfwd`, `jacrev` and
   `hessian`. See

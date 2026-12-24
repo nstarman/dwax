@@ -32,6 +32,7 @@ __all__ = (
     "log1p",
     "log2",
     "logistic",
+    "pow",
     "sin",
 )
 
@@ -289,6 +290,42 @@ def log1p(a: Pair) -> Pair:
     # -inf even where 1 + a > 0, so take log's.
     naive = jnp.where(small, x0, far.hi)
     return _fixup(out, naive)
+
+
+def pow(a: Pair, b: Pair) -> Pair:  # mirrors lax.pow
+    """Return ``a ** b`` as ``exp(b log|a|)``, the QD library's ``pow``.
+
+    `log` and `exp` are each good to a few ``u**2``, but `exp` turns the
+    absolute error of its argument into relative error, so the result is
+    good to about ``(few + |b ln a|) u**2``: a few ``u**2`` while the result
+    is within a few powers of ``e`` of 1, about ``100 u**2`` near the ends
+    of float32's range. A negative `a` is allowed when `b` is an integer
+    (the sign from its parity) and gives NaN otherwise, as in `jax.lax.pow`;
+    ``a ** 0`` is 1 for every `a`.
+    """
+    fin = jnp.isfinite(a.hi)
+    mag = P(jnp.abs(a.hi), jnp.where(a.hi < 0, -a.lo, a.lo))
+    out = exp(mul(b, log(mag)))
+    whole = (jnp.floor(b.hi) == b.hi) & (jnp.floor(b.lo) == b.lo)
+    two = jnp.asarray(2.0, b.hi.dtype)
+    odd = whole & (
+        jnp.remainder(jnp.remainder(b.hi, two) + jnp.remainder(b.lo, two), two) == 1
+    )
+    flip = (a.hi < 0) & odd
+    out = P(jnp.where(flip, -out.hi, out.hi), jnp.where(flip, -out.lo, out.lo))
+    # The plain power settles inf, NaN, zero and negative bases with a
+    # fractional exponent (NaN); b == 0, a == 1 and (-1) ** (+-inf) give
+    # exactly 1. It cannot see an exponent whose fraction is only in lo, so
+    # that NaN is explicit.
+    naive = jnp.power(a.hi, b.hi)
+    frac_lo = fin & (a.hi < 0) & jnp.isfinite(b.hi) & ~whole
+    naive = jnp.where(frac_lo, jnp.nan, naive)
+    out = _fixup(
+        out, jnp.where(fin & (a.hi != 0) & ((a.hi > 0) | whole), out.hi, naive)
+    )
+    unit = (a.hi == 1) | ((a.hi == -1) & jnp.isinf(b.hi))
+    one = (b.hi == 0) | (unit & (a.lo == 0))
+    return P(jnp.where(one, 1, out.hi), jnp.where(one, 0, out.lo))
 
 
 def _sincos(a: Pair) -> tuple[Pair, Pair]:

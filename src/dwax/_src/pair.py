@@ -36,6 +36,7 @@ __all__ = (
     "mul",
     "ne",
     "neg",
+    "pow",
     "sign",
     "sin",
     "sqrt",
@@ -525,6 +526,20 @@ def logistic(x: Pair, /) -> Pair:
 
     """
     return _unary(transcendental.logistic, x)
+
+
+def pow(x: Operand, y: Operand, /) -> Pair:  # mirrors lax.pow
+    """``x ** y`` as ``exp(y log|x|)``, good to about ``(few + |y ln x|) u**2``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.pow(pair.from_float(2.0), 0.5)
+    >>> round(float(pair.to_numpy(x)), 14)
+    1.4142135623731
+
+    """
+    return _binary(transcendental.pow, x, y)
 
 
 def sin(x: Pair, /) -> Pair:
