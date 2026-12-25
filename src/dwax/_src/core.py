@@ -14,7 +14,6 @@ import quax
 from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
 from plum import dispatch
-from quax._trace import _QuaxTrace  # private: quax has no public test for this
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
@@ -29,13 +28,6 @@ def _presented(component: Any) -> Any:
     return component
 
 
-def _in_quaxify() -> bool:
-    trace = jax_core.trace_ctx.trace
-    while trace is not None and not isinstance(trace, _QuaxTrace):
-        trace = getattr(trace, "parent_trace", None)
-    return trace is not None
-
-
 def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
     """Make a dunder that runs `fn` through `quax.quaxify`.
 
@@ -47,10 +39,6 @@ def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
         if not isinstance(
             other, DoubleWord | jax.Array | np.ndarray | np.generic | int | float
         ):
-            return NotImplemented
-        # Inside `quaxify`, a tracer may stand for a `DoubleWord`. It would be
-        # lifted as a plain array here, and a comparison would drop its `lo`.
-        if isinstance(other, jax_core.Tracer) and _in_quaxify():
             return NotImplemented
         return q(other, self) if reflected else q(self, other)
 

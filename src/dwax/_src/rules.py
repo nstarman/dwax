@@ -24,6 +24,7 @@ from . import intops, prims
 from .convert import split_plain as _split_plain
 from .core import DoubleWord
 from .dint import DoubleInt
+from .fence import assert_plain
 from .hitype import DW
 from .scatter import negated, scatter_apply, scatter_combine
 
@@ -50,6 +51,8 @@ def _lift(x: Operand, dtype: Any, shape: tuple[int, ...] | None = None) -> DW:
     if isinstance(x, DoubleWord):
         leaf = prims.cast(x.leaf, dtype)
     else:
+        if isinstance(x, Tracer) and jnp.issubdtype(x.dtype, jnp.floating):
+            x = assert_plain(x)
         hi, lo = _split_plain(x, dtype)
         # Hide the parts from XLA's algebraic simplifier: with a constant
         # operand it folds TwoSum's `(s - a)` back to `b`, which zeroes the

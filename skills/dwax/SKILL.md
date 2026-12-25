@@ -104,13 +104,14 @@ assert rel_err(quax.quaxify(lambda x: x / 10)(x), xs * 0.1) < 1e-14  # 10 is exa
 ## Pass every DoubleWord as an argument
 
 Only a `DoubleWord` that crossed the `quaxify` boundary as an argument works
-inside, so a closure or one built inside fails with
-`unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`. Outside
-`quaxify`, from the release after v0.1.0, the arithmetic and ordering operators
-(`+ - * / ** @`, unary `-`, `+`, `abs`, `< <= > >=`) quaxify themselves, so
-`x + 1.0` works; `==` and `!=` compare pytrees. `x[0]`, `jnp.sum(x)` and
-`float(x)` raise a `TypeError`. `np.asarray(x)` does not raise: it gives a
-useless object array. Use `.to_numpy()`.
+inside, so combining an argument with a closure or with one built inside fails:
+`unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'` in v0.1.0,
+`No dwax rule for this primitive` later. Outside `quaxify`, from the release
+after v0.1.0, the arithmetic and ordering operators (`+ - * / ** @`, unary `-`,
+`+`, `abs`, `< <= > >=`) quaxify themselves, so `x + 1.0` works; `==` and `!=`
+compare pytrees. `x[0]`, `jnp.sum(x)` and `float(x)` raise a `TypeError`.
+`np.asarray(x)` does not raise: it gives a useless object array. Use
+`.to_numpy()`.
 
 ## Loop carries must start as a DoubleWord
 
@@ -250,16 +251,16 @@ assert rel_err(quax.quaxify(tanh)(x), np.tanh(xs)) < 1e-13
 
 ## Troubleshooting
 
-| Symptom                                                                                 | Cause and fix                                                                                                                          |
-| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Relative error near 1e-8 instead of 1e-14                                               | A constant or input was rounded on the way in. See [Precision is lost](#precision-is-lost-before-dwax-sees-it).                        |
-| `lo` has a different shape from `hi`                                                    | A loop carry started as a plain array, in dwax v0.1.0. See [Loop carries](#loop-carries-must-start-as-a-doubleword).                   |
-| `RuntimeError: No dwax rule for this primitive`                                         | The operation is not supported, or the two sides of a `cond` differ in type. See [What is supported](#what-is-supported).              |
-| `TypeError: add requires ndarray or scalar arguments`                                   | A `jnp` call outside `quaxify`.                                                                                                        |
-| `unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`                     | A `DoubleWord` closed over, or built inside `quaxify`. Pass it as an argument.                                                         |
-| `Gradient only defined for scalar-output functions`                                     | `jax.grad` outside `quaxify`: return `.hi`.                                                                                            |
-| `vmap was requested to map its argument along axis 0 ... its rank should be at least 1` | `jax.vmap` outside `quaxify` without `dwax.MAPPED`.                                                                                    |
-| `ImportError: dwax.DoubleWord needs quax and jax.experimental.hijax`                    | This JAX release changed hijax. Pin an older JAX, or use `dwax.pair`, which does not need it.                                          |
-| Right eagerly, wrong under `jit`                                                        | `XLA_FLAGS` enables fast math, or your own `dwax.eft` code lacks an `optimization_barrier` on a constant operand.                      |
-| Wrong on a GPU or TPU, right on a CPU                                                   | An unknown compiler rewrite. Run the [backend probes](https://nstarman.github.io/dwax/how-to/check-a-new-backend/) before trusting it. |
-| `set_kernel_mode` has no effect                                                         | The function was already traced. Call `jax.clear_caches()`. Kernels are opt-in and not tuned for hardware yet.                         |
+| Symptom                                                                                 | Cause and fix                                                                                                                                                              |
+| --------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Relative error near 1e-8 instead of 1e-14                                               | A constant or input was rounded on the way in. See [Precision is lost](#precision-is-lost-before-dwax-sees-it).                                                            |
+| `lo` has a different shape from `hi`                                                    | A loop carry started as a plain array, in dwax v0.1.0. See [Loop carries](#loop-carries-must-start-as-a-doubleword).                                                       |
+| `RuntimeError: No dwax rule for this primitive`                                         | The operation is not supported, the two sides of a `cond` differ in type, or a `DoubleWord` was closed over inside `quaxify`. See [What is supported](#what-is-supported). |
+| `TypeError: add requires ndarray or scalar arguments`                                   | A `jnp` call outside `quaxify`.                                                                                                                                            |
+| `unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`                     | A `DoubleWord` closed over, or built inside `quaxify`. Pass it as an argument.                                                                                             |
+| `Gradient only defined for scalar-output functions`                                     | `jax.grad` outside `quaxify`: return `.hi`.                                                                                                                                |
+| `vmap was requested to map its argument along axis 0 ... its rank should be at least 1` | `jax.vmap` outside `quaxify` without `dwax.MAPPED`.                                                                                                                        |
+| `ImportError: dwax.DoubleWord needs quax and jax.experimental.hijax`                    | This JAX release changed hijax. Pin an older JAX, or use `dwax.pair`, which does not need it.                                                                              |
+| Right eagerly, wrong under `jit`                                                        | `XLA_FLAGS` enables fast math, or your own `dwax.eft` code lacks an `optimization_barrier` on a constant operand.                                                          |
+| Wrong on a GPU or TPU, right on a CPU                                                   | An unknown compiler rewrite. Run the [backend probes](https://nstarman.github.io/dwax/how-to/check-a-new-backend/) before trusting it.                                     |
+| `set_kernel_mode` has no effect                                                         | The function was already traced. Call `jax.clear_caches()`. Kernels are opt-in and not tuned for hardware yet.                                                             |

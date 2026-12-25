@@ -69,14 +69,29 @@ def test_unsupported_operand_raises_type_error():
 
 
 @pytest.mark.parametrize("wrap", [lambda f: f, jax.jit, jax.vmap])
-@pytest.mark.parametrize("op", [operator.mul, operator.lt])
+@pytest.mark.parametrize("op", [*BINARY, operator.lt, operator.ge])
 def test_closure_inside_quaxify_raises(op, wrap):
-    # The tracer hides a DoubleWord. `lt` used to compare without its `lo`.
+    # The tracer hides a DoubleWord, lifted as if it were a plain array. The
+    # comparisons used to go through, without its `lo`.
     one = jnp.ones(2, jnp.float32)
     x, y = DoubleWord(one, 1e-9 * one), DoubleWord(one[0], 2e-9 * one[0])
     for f in (lambda x: op(x, y), lambda x: op(y, x)):
-        with pytest.raises(TypeError, match="DoubleWord"):
-            quax.quaxify(wrap(f))(x)
+        g = wrap(f)
+        if wrap is jax.jit:
+            g(one)  # now `quaxify` meets a cached jaxpr
+        with pytest.raises(RuntimeError, match="No dwax rule"):
+            quax.quaxify(g)(x)
+
+
+def test_closure_with_wider_components_raises():
+    # Under x64 a hidden float64 pair used to be split like a plain float64.
+    jax.config.update("jax_enable_x64", True)
+    try:
+        x, y = (DoubleWord(jnp.ones(2, t)) for t in (jnp.float64, jnp.float32))
+        with pytest.raises(RuntimeError, match="No dwax rule"):
+            quax.quaxify(lambda x: x * y)(x)
+    finally:
+        jax.config.update("jax_enable_x64", False)
 
 
 def test_loop_without_quaxify():
