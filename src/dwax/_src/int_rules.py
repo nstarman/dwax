@@ -23,7 +23,7 @@ from jaxtyping import Array, ArrayLike
 from . import intops
 from .dint import DoubleInt, component_of, lift
 from .intops import IPair
-from .scatter import negated, scatter_combine
+from .scatter import negated, scatter_apply, scatter_combine
 
 _add_any_p: Any = getattr(
     importlib.import_module("jax._src.ad_util"), "add_jaxvals_p", None
@@ -595,8 +595,7 @@ def scatter_di(
     if not isinstance(x, DoubleInt):
         return lax.scatter_p.bind(x, indices, updates, **params)
     if params.get("update_jaxpr") is not None:  # `.at[].apply(f)`
-        msg = "DoubleInt does not support .at[].apply; gather, apply, then .set"
-        raise NotImplementedError(msg)
+        return scatter_apply(x, indices, jnp.shape(updates), params)
     dtype = component_of(x, updates)
     x, u = DoubleInt(*lift(x, dtype)), lift(updates, dtype)
     if params.get("unique_indices") or u.hi.size == 0:

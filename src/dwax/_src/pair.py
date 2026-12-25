@@ -8,6 +8,9 @@ the result (one XLA fusion per operation). Both are identities inside Pallas
 kernels. Nothing here imports hijax or quax.
 """
 
+# One short documented wrapper per function: long, but flat.
+# pylint: disable=too-many-lines
+
 __all__ = (
     "Pair",
     "abs",
@@ -23,16 +26,19 @@ __all__ = (
     "ceil",
     "cos",
     "cosh",
+    "digamma",
     "div",
     "dot_general",
     "eq",
     "erf",
     "erfc",
+    "erfinv",
     "exp",
     "exp2",
     "expm1",
     "floor",
     "from_float",
+    "gammaln",
     "ge",
     "gt",
     "integer_pow",
@@ -76,7 +82,7 @@ import numpy as np
 from jax import lax
 from jaxtyping import ArrayLike
 
-from . import elementary, ops, transcendental
+from . import elementary, ops, special, transcendental
 from .convert import split_plain
 from .fence import fence
 from .kernels.config import resolve_impl
@@ -841,6 +847,53 @@ def erfc(x: Pair, /) -> Pair:
 
     """
     return _unary(transcendental.erfc, x)
+
+
+def erfinv(x: Pair, /) -> Pair:
+    """``erf**-1(x)``, a few ``u**2`` relative, near 0 and near ``+-1`` included.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.erfinv(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.4769362762045
+
+    """
+    return _unary(special.erfinv, x)
+
+
+def gammaln(x: Pair, /) -> Pair:
+    """``log|Gamma(x)|``, a few ``u**2`` relative for ``x > -1/2``.
+
+    For smaller `x` the error is relative to the larger of the result and 1:
+    see the zeros between the negative integers.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.gammaln(pair.from_float(0.5))
+    >>> round(float(pair.to_numpy(x)), 13)
+    0.5723649429247
+
+    """
+    return _unary(special.gammaln, x)
+
+
+def digamma(x: Pair, /) -> Pair:
+    """``digamma(x)``, the derivative of `gammaln`, a few ``u**2``.
+
+    Relative to the larger of the result and 1.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> x = pair.digamma(pair.from_float(1.0))
+    >>> round(float(pair.to_numpy(x)), 13)
+    -0.5772156649015
+
+    """
+    return _unary(special.digamma, x)
 
 
 def floor(x: Pair, /) -> Pair:

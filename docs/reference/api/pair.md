@@ -108,6 +108,12 @@
 
 ::: dwax.pair.erfc
 
+::: dwax.pair.erfinv
+
+::: dwax.pair.gammaln
+
+::: dwax.pair.digamma
+
 ::: dwax.pair.rem
 
 ::: dwax.pair.floor
