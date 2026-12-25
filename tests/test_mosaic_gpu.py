@@ -84,8 +84,9 @@ def test_kernels_lower_for_nvidia(dtype):
 # dwax inside a kernel
 
 UNARY = (
-    "abs", "ceil", "cos", "erf", "exp", "expm1", "floor", "log", "log1p", "log2",
-    "logistic", "neg", "sign", "sin", "sqrt", "square",
+    "abs", "acosh", "asinh", "atanh", "cbrt", "ceil", "cos", "cosh", "erf", "exp",
+    "exp2", "expm1", "floor", "gammaln", "log", "log1p", "log2", "logistic", "neg",
+    "rint", "rsqrt", "sign", "sin", "sinh", "sqrt", "square", "tanh",
 )  # fmt: skip
 BINARY = ("add", "sub", "mul", "div", "maximum", "minimum")
 
