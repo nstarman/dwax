@@ -103,11 +103,12 @@ assert rel_err(quax.quaxify(lambda x: x / 10)(x), xs * 0.1) < 1e-14  # 10 is exa
 
 ## Pass every DoubleWord as an argument
 
-A `DoubleWord` has no operators of its own. Only one that crossed the `quaxify`
-boundary as an argument works inside, so a closure or one built inside fails
-with `unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`.
-Outside `quaxify`, `x + x`, `x[0]` and `jnp.sum(x)` raise a `TypeError`; so does
-`float(x)`. `np.asarray(x)` does not raise: it gives a useless object array. Use
+Only a `DoubleWord` that crossed the `quaxify` boundary as an argument works
+inside, so a closure or one built inside fails with
+`unsupported operand type(s) for *: '_QuaxTracer' and 'DoubleWord'`. Outside
+`quaxify`, the arithmetic and ordering operators (`+ - * / ** @`, unary `-`, `+`,
+`abs`, `< <= > >=`) quaxify themselves, so `x + 1.0` works; `==` and `!=` compare
+pytrees. `x[0]`, `jnp.sum(x)` and `float(x)` raise a `TypeError`. `np.asarray(x)` does not raise: it gives a useless object array. Use
 `.to_numpy()`.
 
 ## Loop carries must start as a DoubleWord
