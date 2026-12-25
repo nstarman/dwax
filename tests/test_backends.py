@@ -245,12 +245,18 @@ def test_tpu():
 
 
 @pytest.mark.metal
-@pytest.mark.skipif(not OptDeps.JAX_GRAFT, reason="needs the graft extra")
-@pytest.mark.skipif(BACKEND not in ("mtl", "metal"), reason="needs an Apple GPU")
+@pytest.mark.skipif(
+    not (
+        (OptDeps.JAX_GRAFT and BACKEND in ("mtl", "metal"))
+        or (OptDeps.JAX_MPS and BACKEND == "mps")
+    ),
+    reason="needs an Apple GPU and the graft or mps extra",
+)
 def test_metal():
-    # jax-graft compiles XLA's kernels to Metal; whether its shader compiler
-    # runs with fast math (which reassociates) is what this checks. XLA first:
-    # Pallas on Metal is not known to work.
+    # jax-graft compiles XLA's kernels to Metal, and jax-mps runs the program
+    # through MLX; whether the shader compiler runs with fast math (which
+    # reassociates) is what this checks. XLA only: Pallas on Metal is not known
+    # to work.
     x = _kernel_input((8, BL))
     ref = to_dec(quax.quaxify(_mix)(x))
     assert max_rel_err(jax.jit(quax.quaxify(_mix))(x), ref) < 1e-13

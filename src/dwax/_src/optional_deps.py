@@ -16,3 +16,6 @@ class OptDeps(OptionalDependencyEnum):  # pylint: disable=invalid-enum-extension
 
     JAX_GRAFT = auto()
     """Apple GPUs, as JAX's ``"mtl"`` backend. From the ``graft`` extra."""
+
+    JAX_MPS = auto()
+    """Apple GPUs, as JAX's ``"mps"`` backend. From the ``mps`` extra."""
