@@ -16,7 +16,14 @@ uv sync --group test
 
 Install the JAX build for your accelerator in the same environment, following
 [JAX's installation guide](https://docs.jax.dev/en/latest/installation.html).
-For an Apple GPU, that is [jax-graft](https://github.com/dfm/jax-graft).
+For an Apple GPU, use dwax's `graft` extra instead, which installs
+[jax-graft](https://github.com/dfm/jax-graft). It needs Python 3.12, and this
+repository pins 3.11, so set the version for the whole terminal session:
+
+```bash
+export UV_PYTHON=3.12
+uv sync --group test --extra graft
+```
 
 Run the compiler probes:
 
@@ -36,6 +43,21 @@ that backend is JAX's default:
 If a probe fails, the backend applies a rewrite dwax does not yet defend
 against. Results there are no better than the component dtype; please open an
 issue with the failing test and the JAX version.
+
+## Known limits on an Apple GPU
+
+These come from running the whole test suite with jax-graft 0.0.5 on an M2 Pro.
+Pairs of float32 keep their precision, with these exceptions:
+
+- **float64 raises.** Apple GPUs have no float64, so neither float64 components
+  nor float64 input arrays under `jax_enable_x64` work.
+- **bfloat16 components silently lose `lo` under `jit`.** XLA skips the rounding
+  to bfloat16 between operations. Set
+  `XLA_FLAGS=--xla_allow_excess_precision=false` before importing JAX to keep
+  it.
+- **On JAX 0.12, `erfc`, `erfinv`, `gammaln` and `digamma` raise**, for plain
+  arrays too. jax-graft 0.0.5 cannot read an operation that JAX 0.12 emits for
+  them. They work on JAX 0.11.2.
 
 ## See also
 

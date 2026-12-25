@@ -36,6 +36,17 @@ GPUs), or where float64 is not enough.
 pip install dwax
 ```
 
+To run on an Apple GPU, install the `graft` extra. It adds
+[jax-graft](https://github.com/dfm/jax-graft), which makes the GPU JAX's default
+device:
+
+```bash
+pip install "dwax[graft]"
+```
+
+The extra needs Apple silicon, macOS 26 or newer and Python 3.12 or newer. On
+Python 3.11, or on another platform, it installs nothing.
+
 `dwax` needs JAX 0.10.2 or newer and `quax` 0.5.0 or newer (for
 `quax.experimental.hijax` and `quax.register(..., unwrap=)`).
 

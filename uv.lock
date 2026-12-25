@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.11"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -701,8 +701,14 @@ dependencies = [
     { name = "jax", version = "0.10.2", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.12'" },
     { name = "jax", version = "0.12.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.12'" },
     { name = "jaxtyping" },
+    { name = "optional-dependencies" },
     { name = "plum-dispatch" },
     { name = "quax" },
+]
+
+[package.optional-dependencies]
+graft = [
+    { name = "jax-graft", marker = "python_full_version >= '3.12' and platform_machine == 'arm64' and sys_platform == 'darwin'" },
 ]
 
 [package.dev-dependencies]
@@ -766,10 +772,13 @@ test = [
 requires-dist = [
     { name = "equinox", specifier = ">=0.13.3" },
     { name = "jax", specifier = ">=0.10.2" },
+    { name = "jax-graft", marker = "python_full_version >= '3.12' and platform_machine == 'arm64' and sys_platform == 'darwin' and extra == 'graft'", specifier = ">=0.0.5" },
     { name = "jaxtyping", specifier = ">=0.3.3" },
+    { name = "optional-dependencies", specifier = ">=0.5.0" },
     { name = "plum-dispatch", specifier = ">=2.10" },
     { name = "quax", specifier = ">=0.5.0" },
 ]
+provides-extras = ["graft"]
 
 [package.metadata.requires-dev]
 build = [{ name = "hatchling", specifier = ">=1.28.0" }]
@@ -1091,6 +1100,19 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/9e/49/c7e9c216845f2659848a3044cb192ba7e1164e9f54760f0c0f71d57f3ac2/jax-0.12.1.tar.gz", hash = "sha256:34b04d0df57f7ce81aacb3ee2c969d7a18e5b729ea5f0bf37969f5c5e010f4a8", size = 3210450, upload-time = "2026-11-18T14:00:11.715Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/63/90/6ff27c51857224b6dc89a5b4d5b61cb921ef7e7294e895df74f853d8daa4/jax-0.12.1-py3-none-any.whl", hash = "sha256:617d896256e0e3781f5e6b0e5bcdbe49b038d63f69d37dd8de1edf0f1c9f0573", size = 3660228, upload-time = "2026-11-18T13:57:38.918Z" },
+]
+
+[[package]]
+name = "jax-graft"
+version = "0.0.5"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "jax", version = "0.12.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "jaxlib", version = "0.12.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "metal-pjrt-core" },
+]
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/f0/4b/3407d33e5eb51b1a8e0eb8203029023ca7908fbceed67d0abef8ece46d5d/jax_graft-0.0.5-py3-none-any.whl", hash = "sha256:b156b8040a6bd8b208b1c95b20729039e6df712c9efc74d4204e433ed2196742", size = 60233, upload-time = "2026-10-11T18:29:37.451Z" },
 ]
 
 [[package]]
@@ -1544,6 +1566,14 @@ wheels = [
 ]
 
 [[package]]
+name = "metal-pjrt-core"
+version = "0.0.5"
+source = { registry = "https://pypi.org/simple" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/10/4e/3fb98e68eaf3bef237b594831623d75503e419b716591d5fed94c80f2f92/metal_pjrt_core-0.0.5-py3-none-macosx_26_0_arm64.whl", hash = "sha256:6f6cde411b7b2ef08bd3afc48b68bf09df52ef20007ff3321bf13ab885e7bbfe", size = 60901578, upload-time = "2026-10-11T18:29:26.335Z" },
+]
+
+[[package]]
 name = "mkdocs"
 version = "1.6.1"
 source = { registry = "https://pypi.org/simple" }
@@ -1965,6 +1995,18 @@ source = { registry = "https://pypi.org/simple" }
 sdist = { url = "https://files.pythonhosted.org/packages/8c/b9/2ac072041e899a52f20cf9510850ff58295003aa75525e58343591b0cbfb/opt_einsum-3.4.0.tar.gz", hash = "sha256:96ca72f1b886d148241348783498194c577fa30a8faac108586b14f1ba4473ac", size = 63004, upload-time = "2024-09-26T14:33:24.483Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/23/cd/066e86230ae37ed0be70aae89aabf03ca8d9f39c8aea0dec8029455b5540/opt_einsum-3.4.0-py3-none-any.whl", hash = "sha256:69bb92469f86a1565195ece4ac0323943e83477171b91d24c35afe028a90d7cd", size = 71932, upload-time = "2024-09-26T14:33:23.039Z" },
+]
+
+[[package]]
+name = "optional-dependencies"
+version = "0.5.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "packaging" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/cd/89/67e3cbc57a0869231b589b39f8606c98bba81b91f3b72bd56be99040aa78/optional_dependencies-0.5.0.tar.gz", hash = "sha256:05edd224eaf1b7531a6e2ead85de2698dbc2f5edba445533dd7722f160602251", size = 80533, upload-time = "2026-08-07T00:40:23.063Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/ba/81/aea272ab6faa04addb1045d54dece562a56e13200dd200d0cf71b034f7c9/optional_dependencies-0.5.0-py3-none-any.whl", hash = "sha256:320eb33710e5a38efc536141277c3d0da48a093aecfb15e3a7dc9491669c0821", size = 10102, upload-time = "2026-08-07T00:40:21.689Z" },
 ]
 
 [[package]]

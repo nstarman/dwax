@@ -21,10 +21,11 @@ classifiers = [
 ]
 dependencies = [
   "equinox>=0.13.3",
-  "jax>=0.10.2",         # jax.experimental.hijax, as quax.experimental.hijax needs
+  "jax>=0.10.2",                  # jax.experimental.hijax, as quax.experimental.hijax needs
   "jaxtyping>=0.3.3",
+  "optional-dependencies>=0.5.0",
   "plum-dispatch>=2.10",
-  "quax>=0.5.0",         # register(..., unwrap=), hijax, loop caches keyed on leaf types
+  "quax>=0.5.0",                  # register(..., unwrap=), hijax, loop caches keyed on leaf types
 ]
 description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"
 dynamic = ["version"]
@@ -40,6 +41,12 @@ keywords = [
 name = "dwax"
 readme = "README.md"
 requires-python = ">=3.11"
+
+[project.optional-dependencies]
+# Apple GPUs. jax-graft has wheels for Apple silicon only, and needs Python 3.12.
+graft = [
+  "jax-graft>=0.0.5; python_version >= '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
 
 [project.urls]
 "Bug Tracker" = "https://github.com/nstarman/dwax/issues"
