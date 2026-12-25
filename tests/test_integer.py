@@ -729,7 +729,7 @@ def test_vmap_over_the_word_axis_raises():
 def test_unsupported_primitive_raises(comp):
     x = make([1, 2, 3], comp)
     with pytest.raises(RuntimeError, match="No dwax rule"):
-        quax.quaxify(lambda x: x.at[0].add(1))(x)
+        quax.quaxify(lambda x: jax.lax.top_k(x, 1))(x)
 
 
 def test_exported():

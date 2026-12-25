@@ -341,6 +341,54 @@ def test_kernel_interpret_matches_doubleword():
     _same(got, jax.jit(_mix)(p))
 
 
+ELEMENTARY = [
+    "exp2",
+    "tan",
+    "asin",
+    "acos",
+    "atan",
+    "sinh",
+    "cosh",
+    "tanh",
+    "asinh",
+    "acosh",
+    "atanh",
+    "cbrt",
+    "rsqrt",
+    "rint",
+    "atan2",
+    "rem",
+]
+
+
+@pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
+@pytest.mark.parametrize("platform", ["cuda", "tpu"])
+@pytest.mark.parametrize("name", ELEMENTARY)
+def test_function_lowers_in_kernels(monkeypatch, name, platform):
+    # Neither compiler has every elementary function, so dwax must not lean on
+    # one that is missing.
+    kw, shape = {}, (8, BL)
+    if platform == "cuda":
+        tr = pytest.importorskip("jax.experimental.pallas.triton")
+        kw, shape = {"compiler_params": tr.CompilerParams()}, (BL,)
+        try:
+            from jax._src import gpu_info  # noqa: PLC0415
+        except ImportError:
+            pass
+        else:
+            monkeypatch.setattr(gpu_info, "get_device_kind", lambda: "NVIDIA H100")
+    f = getattr(pair, name)
+
+    def kernel(hi, lo, out_hi, out_lo):
+        x = Pair(hi[...], lo[...])
+        y = f(x, x) if name in {"atan2", "rem"} else f(x)
+        out_hi[...], out_lo[...] = y
+
+    s = jax.ShapeDtypeStruct(shape, jnp.float32)
+    call = jax.jit(pl.pallas_call(kernel, out_shape=(s, s), **kw))
+    call.trace(s, s).lower(lowering_platforms=(platform,))
+
+
 @pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
 def test_kernel_lowers_to_triton(monkeypatch):
     tr = pytest.importorskip("jax.experimental.pallas.triton")

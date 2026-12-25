@@ -9,7 +9,8 @@ shown in angle brackets, as `<mode>`.
 
 ``No dwax rule for this primitive, so the DoubleWord would be rounded to its component dtype. Register a rule, or leave the type explicitly with `.to_hi()`.``
 :   **When.** A function under `quax.quaxify` applies an operation to a
-    `DoubleWord` that dwax has no rule for, such as `jnp.tanh`.
+    `DoubleWord` that dwax has no rule for, such as
+    `jax.scipy.special.gammaln`.
     **Cause.** dwax refuses to turn the pair into a plain array, which would
     silently round it to the component dtype.
     **Fix.** Check [Supported operations](supported.md). If you only need
@@ -55,7 +56,7 @@ shown in angle brackets, as `<mode>`.
 
 ``No dwax rule for this primitive, so the DoubleInt would be truncated to its component width. Register a rule, or leave the type explicitly with `.to_numpy()`.``
 :   **When.** A function under `quax.quaxify` applies an operation to a
-    `DoubleInt` that dwax has no rule for, such as `.at[].add`.
+    `DoubleInt` that dwax has no rule for, such as `jax.lax.top_k`.
     **Cause.** dwax refuses to turn the pair into a plain array, which would
     silently truncate it to one word.
     **Fix.** Check [Supported operations](supported.md#doubleint), or leave the
