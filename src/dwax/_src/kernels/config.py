@@ -28,8 +28,8 @@ def set_kernel_mode(mode: KernelMode, /) -> None:
     """Set how `dwax` chooses kernels.
 
     - ``"auto"`` (default): the reference implementation everywhere, for now.
-      The Pallas kernels have not been run on a TPU or GPU yet, so they are
-      opt-in until they have.
+      The Pallas kernels are tested on NVIDIA GPUs but have not been run on a
+      TPU yet, and are not tuned, so they are opt-in.
     - ``"reference"``: always the `jax.numpy` implementation.
     - ``"pallas"``: always Pallas; on CPU through Pallas's interpreter (slow,
       for testing).

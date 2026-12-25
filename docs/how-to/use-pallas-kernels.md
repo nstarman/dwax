@@ -3,8 +3,8 @@
 dwax has Pallas kernels for `dot_general` and `sum`, off by default. You can
 also run dwax arithmetic inside a Pallas kernel of your own. Both are tested on
 CPU through Pallas's interpreter, and lower to Mosaic GPU (NVIDIA) and Mosaic
-TPU, but they have not been run on a GPU or TPU yet; check them on your hardware
-first (see the last section).
+TPU. Their tests pass on NVIDIA GPUs (A100 and H200) but have not been run on a
+TPU yet; check them on your hardware first (see the last section).
 
 ## Turn on dwax's kernels
 
