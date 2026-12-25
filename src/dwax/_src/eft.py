@@ -58,7 +58,7 @@ _ACCURACY = jax_config.enum_state(
     ["accurate", "sloppy"],
     "accurate",
     "dwax add and div algorithms: 'accurate' or 'sloppy' (SloppyDWPlusDW, "
-    "DWDivDW2, DWDivFP3; Kahan's step for a double word plus a float).",
+    "DWDivDW2, DWDivFP3).",
     include_in_jit_key=True,
     include_in_trace_context=True,
 )

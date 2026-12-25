@@ -262,25 +262,3 @@ def test_mixed_in_pallas_matches_xla():
         pair.to_numpy(ref),
         rtol=1e-13,
     )
-
-
-def test_add_fp_sloppy_is_kahan():
-    """Sloppy pair + float is Kahan's step: the same words as a Kahan sum."""
-    rng = np.random.default_rng(3)
-    inc = jnp.asarray(rng.uniform(-1e-3, 1e-3, (500, 64)), jnp.float32)
-
-    def kahan(cr, i):
-        s, c = cr
-        y = i - c
-        t = s + y
-        return (t, (t - s) - y), None
-
-    def dw(p, i):
-        return pair.add(p, i), None
-
-    one = jnp.ones(64, jnp.float32)
-    (s, c), _ = jax.lax.scan(kahan, (one, 0 * one), inc)
-    with dwax.precision(checks="none", accuracy="sloppy"):
-        p, _ = jax.jit(lambda p: jax.lax.scan(dw, p, inc))(Pair(one, 0 * one))
-    np.testing.assert_array_equal(np.asarray(p.hi), np.asarray(s))
-    np.testing.assert_array_equal(np.asarray(p.lo), -np.asarray(c))

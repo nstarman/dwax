@@ -82,9 +82,7 @@ def precision(
     - `accuracy`: ``"accurate"`` (default) or ``"sloppy"``. Sloppy addition is
       SloppyDWPlusDW (Joldes, Muller and Popescu 2017, Algorithm 5): 11 flops
       instead of 20, but no relative error bound when ``x`` and ``y`` cancel
-      (absolute error about ``3u**2 (|x| + |y|)``); a double word plus a plain
-      float is Kahan's compensated-summation step (4 flops, see `add_fp`).
-      Sloppy division is DWDivDW2
+      (absolute error about ``3u**2 (|x| + |y|)``). Sloppy division is DWDivDW2
       (Algorithm 17, one correction step, ``15u**2 + 56u**3``) and, by a plain
       float, DWDivFP3 (Algorithm 15, ``3u**2``). Multiplication is the same
       in both: DWTimesDW1 already drops the ``lo * lo`` term.
@@ -246,16 +244,7 @@ def add_fp(x: Pair, y: jnp.ndarray) -> Pair:
 
     Relative error <= 2u^2. With ``y`` as ``(y, 0)`` it gives the same value as
     `add` (AccurateDWPlusDW then only adds zeros), in 10 flops instead of 20.
-
-    Under ``accuracy="sloppy"``, Kahan's compensated-summation step in 4 flops:
-    ``Fast2Sum(x.hi, fl(y + x.lo))``, for an accumulator taking increments
-    smaller than itself (``|x.hi| >= |y + x.lo|``). Its error is the rounding
-    of ``y + x.lo``, at most ``u |y + x.lo|`` (not ``u^2 |x + y|``), so it
-    builds up over many steps as in a Kahan sum, which it reproduces bit for
-    bit (with ``x.lo`` minus Kahan's compensation).
     """
-    if _sloppy():
-        return _fixup(P(*fast_two_sum(x.hi, y + x.lo)), x.hi + y)
     s, e = two_sum(x.hi, y)
     return _fixup(_renorm(s, x.lo + e), x.hi + y)
 
