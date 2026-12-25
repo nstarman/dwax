@@ -16,6 +16,7 @@ import quax
 from jax.experimental import pallas as pl
 
 import dwax
+from dwax.eft import two_prod_algorithm
 from dwax import pair
 from dwax.pair import Pair
 
@@ -354,6 +355,38 @@ def test_kernel_lowers_to_triton(monkeypatch):
     call = ft.partial(_call, compiler_params=tr.CompilerParams())
     text = jax.jit(call).trace(p).lower(lowering_platforms=("cuda",)).as_text()
     assert "triton" in text
+
+
+def test_kernel_interpret_fma_algorithm():
+    # The "fma" products keep double-word accuracy in a kernel (interpreted
+    # here, so with two_prod_split's error terms; series take another path).
+    p = _kernel_input()
+    with two_prod_algorithm("fma"):
+        got = Pair(*_call(p, interpret=True))
+    want = quax.quaxify(_mix_jnp)(dwax.DoubleWord(p.hi, p.lo))
+    assert max_rel_err(dwax.DoubleWord(*got), to_dec(want)) < 1e-13
+
+
+@pytest.mark.filterwarnings("ignore:The Pallas Triton backend is deprecated")
+def test_fma_lowers_to_triton_fma(monkeypatch):
+    tr = pytest.importorskip("jax.experimental.pallas.triton")
+    try:
+        from jax._src import gpu_info  # noqa: PLC0415
+    except ImportError:
+        pass
+    else:
+        monkeypatch.setattr(gpu_info, "get_device_kind", lambda: "NVIDIA H100")
+
+    def kern(h_ref, l_ref, oh_ref, ol_ref):
+        y = pair.mul(Pair(h_ref[...], l_ref[...]), Pair(l_ref[...], h_ref[...]))
+        oh_ref[...], ol_ref[...] = y.hi, y.lo
+
+    p = _kernel_input()
+    out = (jax.ShapeDtypeStruct(p.hi.shape, p.hi.dtype),) * 2
+    call = pl.pallas_call(kern, out_shape=out, compiler_params=tr.CompilerParams())
+    with two_prod_algorithm("fma"):
+        text = jax.jit(call).trace(p.hi, p.lo).lower(lowering_platforms=("cuda",)).as_text()
+    assert "fma.rn.f32" in text
 
 
 def test_kernel_lowers_to_mosaic_tpu():

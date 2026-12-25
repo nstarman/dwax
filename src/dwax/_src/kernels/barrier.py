@@ -13,8 +13,10 @@ __all__: tuple[str, ...] = ()
 
 from typing import Any
 
+import jax.numpy as jnp
 from jax import lax
 
+from dwax._src.eft import two_prod_p, two_prod_split
 from dwax._src.fence import fence_p
 
 
@@ -36,6 +38,24 @@ def _register_triton() -> None:
     if isinstance(rules, dict):
         rules.setdefault(lax.optimization_barrier_p, rule)
         rules.setdefault(fence_p, rule)
+        rules.setdefault(two_prod_p, _triton_two_prod)
+
+
+_PTX_TWO_PROD = "{ .reg .f32 t; mul.rn.f32 $0, $2, $3; neg.f32 t, $0; fma.rn.f32 $1, $2, $3, t; }"
+
+
+def _triton_two_prod(ctx: Any, a: Any, b: Any) -> list[Any]:
+    """TwoProduct by FMA in PTX: ``.rn`` instructions are never contracted, so ``p`` is ``fl(a b)`` and ``e`` exact.
+    (The Triton ``elementwise_inline_asm`` primitive returns only one of several results, so the op is built here.)"""
+    from jax._src.interpreters import mlir  # noqa: PLC0415
+    from jax._src.lib.triton import dialect as tt  # noqa: PLC0415
+    from jax._src.pallas.triton import lowering as tl  # noqa: PLC0415
+
+    if ctx.avals_in[0].dtype != jnp.float32:
+        return tl.lower_fun(lambda a, b: list(two_prod_split(a, b)), multiple_results=True)(ctx, a, b)
+    a, b = (tl._ensure_ir_value(x, v) for x, v in zip((a, b), ctx.avals_in, strict=True))  # noqa: SLF001
+    types = [mlir.aval_to_ir_type(ctx.context.mlir_ctx, v) for v in ctx.avals_out]
+    return list(tt.elementwise_inline_asm(types, _PTX_TWO_PROD, constraints="=f,=f,f,f", pure=True, packed_element=1, args=[a, b]))
 
 
 def _register_mosaic_tpu() -> None:

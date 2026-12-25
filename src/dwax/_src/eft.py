@@ -10,8 +10,10 @@ __all__ = (
     "split",
     "split_bits",
     "splitter",
+    "two_prod_p",
     "two_prod",
     "two_prod_algorithm",
+    "two_prod_fma",
     "two_prod_split",
     "two_prod_veltkamp",
     "two_sum",
@@ -26,16 +28,18 @@ import jax.numpy as jnp
 import numpy as np
 from jax import lax
 from jax._src import config as jax_config
+from jax.extend.core import Primitive
+from jax.interpreters import ad, batching, mlir
 from jaxtyping import Array
 
-TwoProdAlgorithm: TypeAlias = Literal["split", "veltkamp"]
+TwoProdAlgorithm: TypeAlias = Literal["split", "veltkamp", "fma"]
 # A JAX config state, so the choice is part of JAX's trace and jit cache keys:
 # changing it re-traces, and the context manager is thread-local.
 _ALGORITHM = jax_config.enum_state(
     "dwax_two_prod_algorithm",
-    ["split", "veltkamp"],
+    ["split", "veltkamp", "fma"],
     "split",
-    "How dwax makes products error-free: 'split' (FMA-proof) or 'veltkamp'.",
+    "How dwax makes products error-free: 'split' (FMA-proof), 'veltkamp' or 'fma'.",
     include_in_jit_key=True,
     include_in_trace_context=True,
 )
@@ -293,6 +297,57 @@ def two_prod_veltkamp(a: Array, b: Array, /) -> tuple[Array, Array]:
     return p, e
 
 
+def _two_prod_fallback(a: Array, b: Array) -> list[Array]:
+    return list(two_prod_split(a, b))
+
+
+two_prod_p = Primitive("dwax_two_prod")
+"""``(fl(a * b), a * b - fl(a * b))``: in Pallas Triton kernels one rounded
+multiply and one fused multiply-add (PTX ``mul.rn`` and ``fma.rn``, which the
+compiler neither contracts nor reorders), elsewhere `two_prod_split`."""
+two_prod_p.multiple_results = True
+two_prod_p.def_impl(_two_prod_fallback)
+two_prod_p.def_abstract_eval(lambda a, b: [a, a])
+mlir.register_lowering(two_prod_p, mlir.lower_fun(_two_prod_fallback, multiple_results=True))
+
+
+def _two_prod_jvp(primals: Any, tangents: Any) -> Any:
+    a, b = primals
+    da, db = (ad.instantiate_zeros(t) for t in tangents)
+    p, e = two_prod_p.bind(a, b)
+    dp = a * db + da * b
+    return [p, e], [dp, jnp.zeros_like(dp)]
+
+
+ad.primitive_jvps[two_prod_p] = _two_prod_jvp
+batching.defbroadcasting(two_prod_p)
+
+
+def two_prod_fma(a: Array, b: Array, /) -> tuple[Array, Array]:
+    """Return ``(p, e)`` with ``p = fl(a * b)`` and ``p + e == a * b``.
+
+    ``e = fma(a, b, -p)``. Inside a Pallas Triton kernel on an NVIDIA GPU
+    (float32) that is two instructions and exact unless ``e`` underflows.
+    Under XLA (no FMA operation) it is `two_prod_split`, as accurate as the
+    default and at its cost; Mosaic TPU kernels have no lowering for it. Opt in with
+    ``set_two_prod_algorithm("fma")``. The tangent of ``p`` is the product's;
+    ``e`` gets none, as `jax.grad` through a `Pair` treats the words apart.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import two_prod_fma
+    >>> a = jnp.float32(1 + 2**-20)
+    >>> p, e = two_prod_fma(a, a)
+    >>> float(p) + float(e) == float(a) ** 2
+    True
+
+    """
+    a, b = jnp.broadcast_arrays(jnp.asarray(a), jnp.asarray(b))
+    p, e = two_prod_p.bind(a, b)
+    return p, e
+
+
 def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p + e`` equal to ``a * b``.
 
@@ -309,13 +364,15 @@ def two_prod(a: Array, b: Array, /) -> tuple[Array, Array]:
     True
 
     """
+    if _ALGORITHM.value == "fma":
+        return two_prod_fma(a, b)
     if _ALGORITHM.value == "veltkamp":
         return two_prod_veltkamp(a, b)
     return two_prod_split(a, b)
 
 
 def _check(algorithm: str) -> None:
-    if algorithm not in ("split", "veltkamp"):
+    if algorithm not in ("split", "veltkamp", "fma"):
         msg = f"unknown two_prod algorithm {algorithm!r}"
         raise ValueError(msg)
 

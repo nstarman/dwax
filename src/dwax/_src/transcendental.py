@@ -52,7 +52,7 @@ import jax.numpy as jnp
 import numpy as np
 from jax import lax
 
-from .eft import fast_two_sum, split_bits, two_prod, two_sum
+from .eft import fast_two_sum, get_two_prod_algorithm, split_bits, two_prod, two_sum
 from .fence import fence
 from .ops import P, Pair, _fixup, add, div, mul, neg, sub
 
@@ -138,10 +138,14 @@ def _muladd(s: Pair, x: Pair, xs: tuple[Any, Any], c: Pair | None = None) -> Pai
         # float16: partial products of ordinary values do underflow.
         out = mul(s, x)
         return out if c is None else add(out, c)
-    (sh, sl), (xh, xl) = split_bits(s.hi), xs
-    m, me = two_sum(sh * xl, sl * xh)
-    p, pe = fast_two_sum(sh * xh, m)
-    e = pe + ((me + sl * xl) + (s.hi * x.lo + s.lo * x.hi))
+    if get_two_prod_algorithm() == "fma":
+        p, pe = two_prod(s.hi, x.hi)
+        e = pe + (s.hi * x.lo + s.lo * x.hi)
+    else:
+        (sh, sl), (xh, xl) = split_bits(s.hi), xs
+        m, me = two_sum(sh * xl, sl * xh)
+        p, pe = fast_two_sum(sh * xh, m)
+        e = pe + ((me + sl * xl) + (s.hi * x.lo + s.lo * x.hi))
     if c is None:
         return P(*fast_two_sum(p, e))
     h, he = two_sum(c.hi, p)
