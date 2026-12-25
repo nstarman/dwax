@@ -29,9 +29,9 @@
 - It does not cover every function: `gammaln`, `erfinv` and `jnp.sort` on a
   `DoubleWord` are among those not yet supported. See
   [Supported operations](../reference/supported.md).
-- It does not work with `eqx.filter_jit` or with `jacfwd`, `jacrev` and
-  `hessian`. See
-  [Supported operations](../reference/supported.md#not-yet-supported).
+- Some transforms, such as `jax.hessian` and `eqx.filter_jit`, only take a
+  `DoubleWord` when they are inside `quax.quaxify`. See
+  [Supported operations](../reference/supported.md#transforms).
 
 ## What it costs
 

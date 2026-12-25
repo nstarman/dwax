@@ -106,11 +106,24 @@ def _to_leading(x: Any, dim: Any, size: int) -> Any:
     return jnp.moveaxis(x, dim, 0)
 
 
+class _LinearPrim(HiPrim):
+    """A primitive that is linear in all its differentiable inputs.
+
+    `jax.checkpoint` transposes the tangent program itself rather than calling
+    the ``vjp`` rules, so each primitive in that program needs a ``transpose``.
+    For a linear primitive that is its ``vjp`` rule, which depends on no
+    residuals.
+    """
+
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        self.vjp_bwd(None, out_ct, *maybe_accums)
+
+
 # ---------------------------------------------------------------------------
 # Pack / Unpack
 
 
-class Pack(HiPrim):
+class Pack(_LinearPrim):
     """``(hi, lo) -> DW``. With ``normalize``, renormalise with TwoSum first."""
 
     def __init__(self, hi_aval: Any, lo_aval: Any, *, normalize: bool) -> None:
@@ -153,7 +166,7 @@ class Pack(HiPrim):
         return pack(hi, lo, normalize=self.normalize), DWSpec()
 
 
-class Unpack(HiPrim):
+class Unpack(_LinearPrim):
     """``DW -> (hi, lo)``."""
 
     def __init__(self, x_aval: DWTy) -> None:
@@ -201,7 +214,7 @@ def unpack(x: DW) -> tuple[Any, Any]:
 # `Unpack` adds up what its parts got), so the round trip doubled gradients.
 
 
-class Cast(HiPrim):
+class Cast(_LinearPrim):
     """A `DW` with its components widened or rounded to ``dtype``."""
 
     def __init__(self, x_aval: DWTy, dtype: Any) -> None:
@@ -243,7 +256,7 @@ def cast(x: DW, dtype: Any) -> DW:
     return x if _ty(x).dtype == dtype else Cast(_ty(x), dtype)(x)
 
 
-class ToFloat(HiPrim):
+class ToFloat(_LinearPrim):
     """``hi + lo`` as a plain array of a ``dtype`` wider than the components."""
 
     def __init__(self, x_aval: DWTy, dtype: Any) -> None:
@@ -468,6 +481,33 @@ class Elementwise(HiPrim):
             case _:  # unary: linear in its tangent, so transpose = same map
                 return (self._tangent(args, out, [g]),)
 
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        # The tangent program only multiplies and divides a tangent by a primal,
+        # and adds, subtracts and negates tangents. An operand that is a `DW` is
+        # a value; any other is the accumulator of a linear input.
+        g = instantiate_zeros(out_ct)
+        linear_in = [not isinstance(a, DW) for a in maybe_accums]
+        cts: tuple[Any, ...]
+        match self.op, linear_in:
+            case ("mul", [True, False]):
+                cts = (mul(g, maybe_accums[1]), None)
+            case ("mul", [False, True]):
+                cts = (None, mul(g, maybe_accums[0]))
+            case ("div", [True, False]):
+                cts = (div(g, maybe_accums[1]), None)
+            case ("add", _):
+                cts = (g, g)
+            case ("sub", _):
+                cts = (g, neg(g))
+            case ("neg", _):
+                cts = (neg(g),)
+            case _:
+                msg = f"{self.op} is not linear in operands {linear_in}"
+                raise NotImplementedError(msg)
+        for acc, ct, is_linear in zip(maybe_accums, cts, linear_in, strict=True):
+            if is_linear:
+                acc.accum(ct)
+
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         args = [
             _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
@@ -618,7 +658,7 @@ def _freeze(params: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
     return tuple(sorted((k, fix(v)) for k, v in params.items()))
 
 
-class Linear(HiPrim):
+class Linear(_LinearPrim):
     """A `jax.lax` primitive that only rearranges values, on `DW` operands.
 
     ``dw_mask[i]`` says which operands are `DW`s; the others (indices, the
@@ -696,6 +736,13 @@ class Linear(HiPrim):
             for a, m in zip(self.in_avals, mask, strict=True)
         )
 
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        # The residuals of `vjp_fwd`: the plain operands.
+        plain = tuple(
+            None if m else a for a, m in zip(maybe_accums, self.dw_mask, strict=True)
+        )
+        self.vjp_bwd(plain, out_ct, *maybe_accums)
+
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         mask = self.dw_mask
         size = axis_data.size
@@ -726,7 +773,7 @@ def select(which: Any, *cases: DW) -> DW:
 # Reductions
 
 
-class Sum(HiPrim):
+class Sum(_LinearPrim):
     """Sum over ``axes`` with a compensated (pairwise) sum."""
 
     def __init__(self, x_aval: DWTy, axes: tuple[int, ...], impl: str) -> None:
@@ -802,6 +849,18 @@ class Matmul(HiPrim):
     def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
         (a, b), g = res, instantiate_zeros(g)
         return (matmul(g, _swap(b)), matmul(_swap(a), g))
+
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        # Linear in one operand; the other is a value.
+        (a, b), g = maybe_accums, instantiate_zeros(out_ct)
+        match isinstance(a, DW), isinstance(b, DW):
+            case (False, True):
+                a.accum(matmul(g, _swap(b)))
+            case (True, False):
+                b.accum(matmul(_swap(a), g))
+            case _:
+                msg = "matmul is linear in exactly one operand"
+                raise NotImplementedError(msg)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         size = axis_data.size

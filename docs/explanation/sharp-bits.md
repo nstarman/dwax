@@ -206,9 +206,11 @@ Known rough edges:
   `JAX_CHECK_TRACER_LEAKS=1`, any jitted hijax primitive is reported as a leak
   on JAX 0.10.2 through 0.11.0. It is a JAX regression, fixed in 0.11.1. The
   `dwax` test suite turns the check off.
-- **`eqx.filter_jit` and `jacfwd`/`hessian` do not work.** Equinox does not
-  recognise the hijax leaf as an array, so `eqx.filter_jit` treats it as static
-  and fails; use `jax.jit`. Forward-mode Jacobians are not supported by hijax
-  yet. Both fail loudly. (A design that keeps `DoubleWord` a plain pytree would
-  fix these, but then `jax.grad` outside `quaxify` accumulates cotangents with
-  plain float adds and silently drops to component precision.)
+- **`eqx.filter_jit`, `jacfwd`, `jacrev` and `hessian` go inside `quaxify`.**
+  Outside it, Equinox does not recognise the hijax leaf as an array, so
+  `eqx.filter_jit` treats it as static and fails, and JAX cannot build the basis
+  that a Jacobian with respect to a `DoubleWord` needs. Both fail loudly; see
+  [Transforms](../reference/supported.md#transforms). (A design that keeps
+  `DoubleWord` a plain pytree would fix these, but then `jax.grad` outside
+  `quaxify` accumulates cotangents with plain float adds and silently drops to
+  component precision.)
