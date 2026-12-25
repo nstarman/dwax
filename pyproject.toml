@@ -209,7 +209,7 @@ markers = [
   "metal: needs an Apple GPU through jax-graft (skipped elsewhere)",
 ]
 minversion = "8.3"
-testpaths = ["README.md", "docs", "src", "tests"]
+testpaths = ["README.md", "docs", "skills", "src", "tests"]
 xfail_strict = true
 
 
