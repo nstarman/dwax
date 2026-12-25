@@ -186,6 +186,10 @@ Two choices there matter:
 
 ### Things to know
 
+- On JAX 0.10.2, Mosaic GPU needs a Hopper GPU (such as an H100) or newer. On an
+  A100, compiling any Mosaic GPU kernel there, dwax's included, ends the Python
+  process with `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.elect.sync`. JAX
+  0.12.1 and 0.12.2 work on an A100.
 - Keep the block shape one the backend accepts. Mosaic TPU wants the last two
   dimensions to be multiples of 8 and 128; Mosaic GPU wants the block to divide
   evenly among 128 lanes.
