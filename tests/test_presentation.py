@@ -3,6 +3,7 @@
 
 from collections.abc import Iterator
 from decimal import Decimal
+from functools import partial
 
 import jax
 import jax.numpy as jnp
@@ -148,15 +149,26 @@ def test_to_float_widens_under_jit(jit):
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
 def test_to_float_narrow_rounds(jit):
     x = random_dw(np.random.default_rng(2), 64, jnp.float32)
-    f = (
-        jax.jit(lambda x: x.to_float(jnp.float16))
-        if jit
-        else (lambda x: x.to_float(jnp.float16))
-    )
-    y = f(x)
+    f = partial(DoubleWord.to_float, dtype=jnp.float16)
+    y = (jax.jit(f) if jit else f)(x)
     assert y.dtype == jnp.float16
     np.testing.assert_array_equal(np.asarray(y), np.asarray(x.hi).astype(np.float16))
     assert x.to_float().dtype == jnp.float32  # no x64: the presented dtype
+
+
+@pytest.mark.usefixtures("x64")
+@pytest.mark.parametrize("to", [jnp.float16, jnp.float32, jnp.float64])
+def test_to_float_gradient(to):
+    # The value is hi + lo, but each word must not get the whole cotangent.
+    x = DoubleWord.from_numpy(np.array([1.5, -2.0]))
+    g = jax.grad(lambda x: jnp.sum(x.to_float(to) ** 2))(x)
+    np.testing.assert_array_equal(g.to_numpy(), [3.0, -4.0])
+
+
+def test_to_float_bfloat16_beyond_float16():
+    # float16 has more bits than bfloat16 but less range.
+    x = DoubleWord(jnp.array([-1e30], jnp.bfloat16), jnp.array([1e26], jnp.bfloat16))
+    np.testing.assert_array_equal(np.asarray(x.to_float(jnp.float16)), [-np.inf])
 
 
 def test_to_float_rejects_integers():

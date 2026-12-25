@@ -17,7 +17,7 @@ from plum import dispatch
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
-from .prims import pack, unpack
+from .prims import pack, to_float, unpack
 
 
 def _presented(component: Any) -> Any:
@@ -277,7 +277,8 @@ class DoubleWord(HiValue):
         Unlike `to_numpy`, this works under `jax.jit` and other transforms.
         `dtype` defaults to the dtype the `DoubleWord` presents (`aval`):
         float64 for float32 components when ``jax_enable_x64`` is on, where the
-        sum loses only the bits beyond float64's 53. A narrower dtype rounds.
+        sum loses only the bits beyond float64's 53. A `dtype` no wider than the
+        components gets ``hi``, rounded to it.
 
         Examples
         --------
@@ -292,10 +293,11 @@ class DoubleWord(HiValue):
         if not jnp.issubdtype(dtype, jnp.floating):
             msg = f"to_float needs a floating dtype, got {dtype}"
             raise TypeError(msg)
-        hi, lo = unpack(self.leaf)
-        if jnp.finfo(dtype).nmant <= jnp.finfo(hi.dtype).nmant:
-            return (hi + lo).astype(dtype)  # rounds; hi + lo == hi when normalised
-        return hi.astype(dtype) + lo.astype(dtype)
+        # `to_float`, not `unpack` and a sum: that doubles gradients (see `Cast`).
+        wide = jnp.result_type(self.component_dtype, dtype)
+        if wide == self.component_dtype:
+            return self.hi.astype(dtype)
+        return to_float(self.leaf, wide).astype(dtype)
 
     def to_numpy(self, dtype: Any = None) -> np.ndarray:
         """Return ``hi + lo`` as a host NumPy array.
