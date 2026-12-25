@@ -13,7 +13,7 @@ fuse across. Inside Pallas kernels (Triton, Mosaic) it is an identity: there
 is no XLA fusion there (see `kernels.barrier`).
 """
 
-__all__ = ("fence", "fence_p")
+__all__ = ("fence", "fence_p", "assert_plain", "plain_p")
 
 from typing import Any
 
@@ -100,3 +100,21 @@ def fence(x: Any) -> Any:
     """Return the pair `x` unchanged, behind a fusion boundary."""
     hi, lo = fence_p.bind(x.hi, x.lo)
     return type(x)(hi, lo)
+
+
+# An identity with no quax rule, so it raises on a `DoubleWord`.
+plain_p = Primitive("dwax_plain")
+plain_p.def_impl(lambda x: x)
+plain_p.def_abstract_eval(lambda x: x)
+mlir.register_lowering(plain_p, lambda _, x: [x])
+ad.deflinear2(plain_p, lambda ct, _: [ct])
+batching.defvectorized(plain_p)
+
+
+def assert_plain(x: Any) -> Any:
+    """Return the array `x` unchanged, or raise if it stands for a `DoubleWord`.
+
+    Inside `quaxify`, a plain array that meets a closed-over `DoubleWord` may be
+    one itself, and lifting or comparing it could silently drop its ``lo``.
+    """
+    return plain_p.bind(x)
