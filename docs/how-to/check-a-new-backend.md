@@ -59,8 +59,8 @@ These come from running the whole test suite on an M2 Pro, with jax-graft 0.0.5
 and jax-mps 0.11.1. Pairs of float32 keep their precision, with the exceptions
 below.
 
-With either plugin, **float64 raises.** Apple GPUs have no float64, so neither
-float64 components nor float64 input arrays under `jax_enable_x64` work.
+With either plugin, **float64 does not work.** Apple GPUs have no float64, so
+float64 components and float64 input arrays under `jax_enable_x64` raise.
 
 With jax-graft:
 
@@ -79,8 +79,9 @@ With jax-mps:
   `()`. Set `MPS_NO_COMPILE=1` before importing JAX to keep it.
 - **Reductions of a `DoubleInt` raise**, including `sum` and `matmul`. jax-mps
   cannot reduce two integer arrays together.
-- **`max` and `min` into repeated indices can drop a NaN**, as in
-  `jax.ops.segment_max`. Plain arrays do the same.
+- **Python constants are only float32-accurate under `jit`, even with
+  `jax_enable_x64` on.** jax-mps rounds float64 constants to float32 and prints
+  a warning. [Build them as a `DoubleWord`](keep-constants-exact.md) instead.
 
 ## See also
 
