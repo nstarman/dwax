@@ -2,6 +2,7 @@
 """Scatter with a combiner on both types: ``.at[].add``, ``.mul``, ``.max``, ..."""
 
 import operator
+from decimal import Decimal
 
 import jax
 import jax.numpy as jnp
@@ -241,3 +242,89 @@ def test_doubleint_matches_int64_with_windows():
         want = np.asarray(f(jnp.asarray(a), jnp.asarray(b)))
     got = quax.quaxify(f)(DoubleInt.from_numpy(a), DoubleInt.from_numpy(b))
     np.testing.assert_array_equal(got.to_numpy(), want)
+
+
+# ---------------------------------------------------------------------------
+# .at[].apply
+
+
+@pytest.mark.parametrize(
+    "idx",
+    [1, slice(1, 4), [4, 0], [1, 3, 1, 1, 0], [-1, 9]],
+    ids=["scalar", "slice", "distinct", "repeated", "out-of-bounds"],
+)
+def test_apply(dtype, idx):
+    x = random_dw(np.random.default_rng(7), 6, dtype)
+    at = jnp.asarray(idx) if isinstance(idx, list) else idx
+
+    def f(v):
+        return v * v + 0.25
+
+    got = jax.jit(quax.quaxify(lambda x: x.at[at].apply(f)))(x)
+    assert isinstance(got, DoubleWord)
+    # An index that appears n times has `f` applied n times, as in JAX.
+    want = to_dec(x)
+    if idx == [-1, 9]:
+        idx = [5]
+    for i in np.atleast_1d(np.arange(6)[idx]):
+        want[i] = want[i] * want[i] + Decimal("0.25")
+    assert max_rel_err(got, want) < TOL[dtype]
+    plain = x.hi.at[at].apply(f)
+    np.testing.assert_allclose(np.asarray(got.hi), np.asarray(plain), rtol=1e-6)
+
+
+def test_apply_windows_and_constant_result(dtype):
+    x = random_dw(np.random.default_rng(8), 6, dtype)
+    d = to_dec(x).reshape(2, 3)
+
+    @quax.quaxify
+    def f(x):
+        x = x.reshape(2, 3)
+        rows = jnp.asarray([1, 1])
+        return (
+            x.at[rows].apply(lambda v: 2 * v),
+            x.at[rows, 0].apply(jnp.zeros_like),
+            x.at[jnp.zeros(0, jnp.int32)].apply(jnp.exp),
+        )
+
+    twice, zeroed, same = f(x)
+    assert list(to_dec(twice).ravel()) == [*d[0], *(4 * d[1])]
+    assert list(to_dec(zeroed).ravel()) == [*d[0], 0, *d[1, 1:]]
+    assert list(to_dec(same).ravel()) == list(d.ravel())
+
+
+def test_apply_grad_and_vmap(dtype):
+    x = random_dw(np.random.default_rng(9), 4, dtype)
+    d = to_dec(x)
+
+    def total(x):
+        return jnp.sum(x.at[1:3].apply(jnp.square))
+
+    # JAX itself has no derivative for `.apply`; dwax's outside `quaxify` does.
+    g = jax.grad(lambda x: quax.quaxify(total)(x).hi)(x)
+    assert max_rel_err(g, [1, 2 * d[1], 2 * d[2], 1]) < TOL[dtype]
+    with pytest.raises(NotImplementedError, match="scatter_apply"):
+        quax.quaxify(jax.grad(total))(x)
+
+    def each(x, i):
+        return x.at[i].apply(jnp.square)
+
+    rows = quax.quaxify(jax.vmap(each, (None, 0)))(x, jnp.arange(4))
+    want = [[v * v if i == j else v for i, v in enumerate(d)] for j in range(4)]
+    assert max_rel_err(rows, np.array(want, dtype=object)) < TOL[dtype]
+
+
+def test_doubleint_apply():
+    big = 2**40 + 3
+    x = DoubleInt.from_numpy(np.array([big, -big, 7]))
+
+    @quax.quaxify
+    def f(x):
+        return (
+            x.at[0].apply(lambda v: v + 1),
+            x.at[jnp.asarray([1, 1, 2])].apply(lambda v: 3 * v - 1),
+        )
+
+    a, b = f(x)
+    assert list(a.to_numpy()) == [big + 1, -big, 7]
+    assert list(b.to_numpy()) == [big, 3 * (-3 * big - 1) - 1, 20]

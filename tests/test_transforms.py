@@ -58,7 +58,7 @@ def test_scan(dtype):
 def test_unsupported_primitive_raises(dtype):
     x = random_dw(np.random.default_rng(3), 4, dtype)
     with pytest.raises(RuntimeError, match="No dwax rule"):
-        quax.quaxify(jax.scipy.special.gammaln)(x)
+        quax.quaxify(jax.scipy.special.i0e)(x)
 
 
 def test_mixed_component_dtypes_promote():

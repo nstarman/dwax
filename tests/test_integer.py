@@ -698,12 +698,6 @@ def test_searchsorted_word_widths_sharing_a_dtype():
             assert ints(out) == [bisect.bisect_left(a, v) for v in q]
 
 
-def test_scatter_apply_raises():
-    x = make([5, 6], "int32")
-    with pytest.raises(NotImplementedError, match="apply"):
-        quax.quaxify(lambda x: x.at[0].apply(lambda v: v + 1))(x)
-
-
 def test_python_int_high_word_takes_the_low_words_width():
     with jax.enable_x64(True):
         x = DoubleInt(0, np.uint32(7))

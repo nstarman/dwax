@@ -145,7 +145,7 @@ help for well-scaled data on hardware with no float32.
 
 ## Every function needs an algorithm
 
-`materialise()` raises on purpose, so `jax.scipy.special.gammaln(x)` is an error
+`materialise()` raises on purpose, so `jax.scipy.special.i0e(x)` is an error
 rather than a float32 answer. A double-word function cannot be had by composing
 component functions: each transcendental needs its own algorithm, an argument
 reduction plus a polynomial or a Newton step, as in the QD library, and

@@ -42,7 +42,7 @@ import numpy as np
 from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
-from . import elementary, ops, transcendental
+from . import elementary, ops, special, transcendental
 from .convert import split_plain
 from .eft import two_sum
 from .fence import fence
@@ -330,6 +330,10 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
     "atanh": elementary.atanh,
     "cbrt": elementary.cbrt,
     "rsqrt": elementary.rsqrt,
+    "erfinv": special.erfinv,
+    "gammaln": special.gammaln,
+    "digamma": special.digamma,
+    "trigamma": special.trigamma,
     "floor": transcendental.floor,
     "round_even": elementary.round_even,
     "round_away": elementary.round_away,
@@ -356,7 +360,7 @@ class Elementwise(HiPrim):
             return _dw(ops.integer_pow(pairs[0], self.n))
         return _dw(_UNARY[op](pairs[0]))
 
-    def _tangent(  # noqa: C901, PLR0911, PLR0912  # one branch per op
+    def _tangent(  # noqa: C901, PLR0911, PLR0912, PLR0915  # one branch per op
         self, primals: Sequence[Any], out: Any, tangents: Sequence[Any]
     ) -> Any:
         op, t = self.op, [instantiate_zeros(t) for t in tangents]
@@ -398,6 +402,15 @@ class Elementwise(HiPrim):
                 return neg(mul(elementwise("erf_deriv", x), t[0]))
             case "erf_deriv":  # -2x out
                 return mul(neg(mul(add(x, x), out)), t[0])
+            case "erfinv":
+                return div(t[0], elementwise("erf_deriv", out))
+            case "gammaln":
+                return mul(elementwise("digamma", x), t[0])
+            case "digamma":
+                return mul(elementwise("trigamma", x), t[0])
+            case "trigamma":
+                msg = "DoubleWord does not support derivatives of polygamma(1, x)"
+                raise NotImplementedError(msg)
             case "exp2":
                 return mul(mul(out, _ln2_like(x)), t[0])
             case "tan":

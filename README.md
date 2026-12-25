@@ -68,15 +68,15 @@ is inside or outside `jax.grad`.
 
 Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
 `exp`, `log` and their variants, the trigonometric and hyperbolic functions and
-their inverses, `cbrt`, `erf`, `%`, `floor`, `ceil`, `round`, `clip`,
-comparisons, `sum`, `prod` and `dot_general` (so `@`, `jnp.dot`, `jnp.einsum`),
-the structural operations (reshape, transpose, broadcast, slicing, `pad`,
-`where`, `concatenate`, `stack`), and indexed updates (`.at[].set`, `.add`,
-`.multiply`, `.max`, ...). Any other primitive raises rather than silently
-rounding. The same code lowers inside Pallas kernels (Triton on GPU for float32
-components, on JAX older than 0.12.2; Mosaic on TPU). See
-[the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
-relying on it.
+their inverses, `cbrt`, `erf`, `erfinv`, `gammaln`, `%`, `floor`, `ceil`,
+`round`, `clip`, comparisons, `sort`, `sum`, `prod` and `dot_general` (so `@`,
+`jnp.dot`, `jnp.einsum`), the structural operations (reshape, transpose,
+broadcast, slicing, `pad`, `where`, `concatenate`, `stack`), and indexed updates
+(`.at[].set`, `.add`, `.multiply`, `.max`, ...). Any other primitive raises
+rather than silently rounding. The same code lowers inside Pallas kernels
+(Triton on GPU for float32 components, on JAX older than 0.12.2; Mosaic on TPU).
+See [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/)
+before relying on it.
 
 `dwax.pair` has the same double-word arithmetic as plain functions on a `Pair`
 of two arrays (`pair.add`, `pair.exp`, `pair.sum`, ...), without quax or hijax:
