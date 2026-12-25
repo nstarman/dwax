@@ -137,9 +137,9 @@ def test_out_of_range_wider_doubleword_lifts_to_inf_or_zero(val):
 
 @pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
-def test_to_float_widens_under_jit(jit):
+def test_to_array_widens_under_jit(jit):
     x = random_dw(np.random.default_rng(1), 64, jnp.float32)
-    f = jax.jit(DoubleWord.to_float) if jit else DoubleWord.to_float
+    f = jax.jit(DoubleWord.to_array) if jit else DoubleWord.to_array
     y = f(x)
     assert y.dtype == jnp.float64
     # The same float64 sum as to_numpy, but traceable.
@@ -147,30 +147,30 @@ def test_to_float_widens_under_jit(jit):
 
 
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
-def test_to_float_narrow_rounds(jit):
+def test_to_array_narrow_rounds(jit):
     x = random_dw(np.random.default_rng(2), 64, jnp.float32)
-    f = partial(DoubleWord.to_float, dtype=jnp.float16)
+    f = partial(DoubleWord.to_array, dtype=jnp.float16)
     y = (jax.jit(f) if jit else f)(x)
     assert y.dtype == jnp.float16
     np.testing.assert_array_equal(np.asarray(y), np.asarray(x.hi).astype(np.float16))
-    assert x.to_float().dtype == jnp.float32  # no x64: the presented dtype
+    assert x.to_array().dtype == jnp.float32  # no x64: the presented dtype
 
 
 @pytest.mark.usefixtures("x64")
 @pytest.mark.parametrize("to", [jnp.float16, jnp.float32, jnp.float64])
-def test_to_float_gradient(to):
+def test_to_array_gradient(to):
     # The value is hi + lo, but each word must not get the whole cotangent.
     x = DoubleWord.from_numpy(np.array([1.5, -2.0]))
-    g = jax.grad(lambda x: jnp.sum(x.to_float(to) ** 2))(x)
+    g = jax.grad(lambda x: jnp.sum(x.to_array(to) ** 2))(x)
     np.testing.assert_array_equal(g.to_numpy(), [3.0, -4.0])
 
 
-def test_to_float_bfloat16_beyond_float16():
+def test_to_array_bfloat16_beyond_float16():
     # float16 has more bits than bfloat16 but less range.
     x = DoubleWord(jnp.array([-1e30], jnp.bfloat16), jnp.array([1e26], jnp.bfloat16))
-    np.testing.assert_array_equal(np.asarray(x.to_float(jnp.float16)), [-np.inf])
+    np.testing.assert_array_equal(np.asarray(x.to_array(jnp.float16)), [-np.inf])
 
 
-def test_to_float_rejects_integers():
+def test_to_array_rejects_integers():
     with pytest.raises(TypeError, match="floating"):
-        DoubleWord(jnp.ones(2, jnp.float32)).to_float(jnp.int32)
+        DoubleWord(jnp.ones(2, jnp.float32)).to_array(jnp.int32)

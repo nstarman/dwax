@@ -59,7 +59,7 @@ class DoubleWord(HiValue):
     in jaxprs, and whose tangents and cotangents are double-word numbers too.
 
     A primitive without a `dwax` rule raises rather than silently rounding to
-    the component dtype. Leave the type on purpose with `to_hi`, `to_float` or
+    the component dtype. Leave the type on purpose with `to_hi`, `to_array` or
     `to_numpy`.
 
     The arithmetic and comparison operators work outside `quax.quaxify` too,
@@ -271,7 +271,7 @@ class DoubleWord(HiValue):
         """Round to the component dtype (this is just ``hi``)."""
         return self.hi
 
-    def to_float(self, dtype: Any = None) -> Array:
+    def to_array(self, dtype: Any = None) -> Array:
         """Return ``hi + lo`` as one JAX array of a floating `dtype`.
 
         Unlike `to_numpy`, this works under `jax.jit` and other transforms.
@@ -285,13 +285,13 @@ class DoubleWord(HiValue):
         >>> import jax, jax.numpy as jnp, numpy as np
         >>> from dwax import DoubleWord
         >>> x = DoubleWord.from_numpy(np.array([1 / 3]))
-        >>> jax.jit(lambda x: x.to_float(jnp.float32))(x).dtype
+        >>> jax.jit(lambda x: x.to_array(jnp.float32))(x).dtype
         dtype('float32')
 
         """
         dtype = self.dtype if dtype is None else jnp.dtype(dtype)
         if not jnp.issubdtype(dtype, jnp.floating):
-            msg = f"to_float needs a floating dtype, got {dtype}"
+            msg = f"to_array needs a floating dtype, got {dtype}"
             raise TypeError(msg)
         # `to_float`, not `unpack` and a sum: that doubles gradients (see `Cast`).
         wide = jnp.result_type(self.component_dtype, dtype)
