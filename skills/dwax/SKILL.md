@@ -53,8 +53,8 @@ assert abs(y.to_numpy() / ref - 1) < 1e-13
 
 Three steps, always in this order: **build** the value outside `quaxify`,
 **compute** inside `jax.jit(quax.quaxify(f))`, **leave** the type outside, with
-`.to_numpy()` (full precision, on the host) or `.to_hi()` (rounded to the
-component dtype). `.hi`, `.lo` and those methods do not exist inside `quaxify`,
+`.to_numpy()` (full precision, on the host), `.to_float()` (`hi + lo` as one JAX
+array, also under `jit`) or `.to_hi()` (rounded to the component dtype). `.hi`, `.lo` and those methods do not exist inside `quaxify`,
 where the value is a tracer.
 
 ## Which layer
