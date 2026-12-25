@@ -74,6 +74,11 @@ jobs:
     needs: upload
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # GitHub Pages allows one deployment at a time and rejects a second one, so
+    # deploys from merges close together must wait for each other.
+    concurrency:
+      group: github-pages
+      cancel-in-progress: false
     permissions:
       pages: write
       id-token: write
