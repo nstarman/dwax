@@ -83,6 +83,13 @@ def test_closure_inside_quaxify_raises(op, wrap):
             quax.quaxify(g)(x)
 
 
+def test_compare_built_inside_quaxify_raises():
+    one = jnp.ones(2, jnp.float32)
+    x, y = DoubleWord(one, 1e-9 * one), DoubleWord(one, 2e-9 * one)
+    with pytest.raises(RuntimeError, match="No dwax rule"):
+        quax.quaxify(lambda x: DoubleWord(x) < y)(x)
+
+
 def test_closure_with_wider_components_raises():
     # Under x64 a hidden float64 pair used to be split like a plain float64.
     jax.config.update("jax_enable_x64", True)
