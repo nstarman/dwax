@@ -43,5 +43,6 @@
   [Sharp bits](../explanation/sharp-bits.md#built-on-experimental-jax).
 - Global state: importing dwax registers an identity lowering of
   `lax.optimization_barrier` for every Pallas Triton and Mosaic TPU kernel, not
-  only dwax's. See
+  only dwax's, and lowerings of a few primitives (such as `is_finite` and
+  `floor`) that Mosaic GPU kernels lack. See
   [Sharp bits](../explanation/sharp-bits.md#compilers-rewrite-floating-point-code).

@@ -91,9 +91,9 @@ their inverses, `cbrt`, `erf`, `erfinv`, `gammaln`, `%`, `floor`, `ceil`,
 broadcast, slicing, `pad`, `where`, `concatenate`, `stack`), and indexed updates
 (`.at[].set`, `.add`, `.multiply`, `.max`, ...). Any other primitive raises
 rather than silently rounding. The same code lowers inside Pallas kernels
-(Triton on GPU for float32 components, on JAX older than 0.12.2; Mosaic on TPU).
-See [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/)
-before relying on it.
+(Mosaic GPU on NVIDIA, Mosaic on TPU). See
+[the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
+relying on it.
 
 `dwax.pair` has the same double-word arithmetic as plain functions on a `Pair`
 of two arrays (`pair.add`, `pair.exp`, `pair.sum`, ...), without quax or hijax:
