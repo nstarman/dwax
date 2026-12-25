@@ -379,7 +379,8 @@ def test_fma_lowers_to_triton_fma(monkeypatch):
 
     def kern(h_ref, l_ref, oh_ref, ol_ref):
         y = pair.mul(Pair(h_ref[...], l_ref[...]), Pair(l_ref[...], h_ref[...]))
-        oh_ref[...], ol_ref[...] = y.hi, y.lo
+        z = pair.mul(Pair(h_ref[0], l_ref[0]), Pair(h_ref[1], l_ref[1]))  # 0-d: scalars in Triton
+        oh_ref[...], ol_ref[...] = y.hi + z.hi, y.lo + z.lo
 
     p = _kernel_input()
     out = (jax.ShapeDtypeStruct(p.hi.shape, p.hi.dtype),) * 2
