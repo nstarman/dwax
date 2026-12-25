@@ -66,7 +66,9 @@ is inside or outside `jax.grad`.
 
 The arithmetic and comparison operators also work on a `DoubleWord` outside
 `quaxify` (`0.5 * x`, `x + y`, `x < 1`), so a loop body written only with
-operators needs no `quaxify`.
+operators needs no `quaxify`. As inside `quaxify`, a constant such as `0.1` is
+rounded to float32 first unless x64 is on; see
+[Keep constants exact](https://nstarman.github.io/dwax/how-to/keep-constants-exact/).
 
 ## What is supported
 

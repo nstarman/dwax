@@ -14,6 +14,7 @@ import quax
 from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
 from plum import dispatch
+from quax._trace import _QuaxTrace  # private: quax has no public test for this
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
@@ -28,8 +29,11 @@ def _presented(component: Any) -> Any:
     return component
 
 
-def _is_operand(x: Any) -> bool:
-    return isinstance(x, DoubleWord | jax.Array | np.ndarray | np.generic | int | float)
+def _in_quaxify() -> bool:
+    trace = jax_core.trace_ctx.trace
+    while trace is not None and not isinstance(trace, _QuaxTrace):
+        trace = getattr(trace, "parent_trace", None)
+    return trace is not None
 
 
 def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
@@ -40,21 +44,16 @@ def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
     q = quax.quaxify(fn)
 
     def method(self: "DoubleWord", other: Any) -> Any:
-        if not _is_operand(other):
+        if not isinstance(
+            other, DoubleWord | jax.Array | np.ndarray | np.generic | int | float
+        ):
+            return NotImplemented
+        # Inside `quaxify`, a tracer may stand for a `DoubleWord`. It would be
+        # lifted as a plain array here, and a comparison would drop its `lo`.
+        if isinstance(other, jax_core.Tracer) and _in_quaxify():
             return NotImplemented
         return q(other, self) if reflected else q(self, other)
 
-    method.__name__ = f"__{'r' if reflected else ''}{fn.__name__.strip('_')}__"
-    return method
-
-
-def _unary(fn: Callable[[Any], Any]) -> Any:
-    q = quax.quaxify(fn)
-
-    def method(self: "DoubleWord") -> Any:
-        return q(self)
-
-    method.__name__ = f"__{fn.__name__.strip('_')}__"
     return method
 
 
@@ -124,9 +123,9 @@ class DoubleWord(HiValue):
     __le__ = _binary(operator.le)
     __gt__ = _binary(operator.gt)
     __ge__ = _binary(operator.ge)
-    __neg__ = _unary(operator.neg)
-    __pos__ = _unary(operator.pos)
-    __abs__ = _unary(operator.abs)
+    __neg__ = quax.quaxify(operator.neg)
+    __pos__ = quax.quaxify(operator.pos)
+    __abs__ = quax.quaxify(operator.abs)
 
     @classmethod
     def unwrap_operands(cls, args: tuple[Any, ...], /) -> list[Any]:

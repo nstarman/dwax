@@ -68,6 +68,17 @@ def test_unsupported_operand_raises_type_error():
         x + "a"
 
 
+@pytest.mark.parametrize("wrap", [lambda f: f, jax.jit, jax.vmap])
+@pytest.mark.parametrize("op", [operator.mul, operator.lt])
+def test_closure_inside_quaxify_raises(op, wrap):
+    # The tracer hides a DoubleWord. `lt` used to compare without its `lo`.
+    one = jnp.ones(2, jnp.float32)
+    x, y = DoubleWord(one, 1e-9 * one), DoubleWord(one[0], 2e-9 * one[0])
+    for f in (lambda x: op(x, y), lambda x: op(y, x)):
+        with pytest.raises(TypeError, match="DoubleWord"):
+            quax.quaxify(wrap(f))(x)
+
+
 def test_loop_without_quaxify():
     # An update step written with operators, carried through `scan`. Under
     # x64, so the Python constants reach dwax unrounded.
