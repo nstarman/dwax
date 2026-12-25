@@ -16,7 +16,14 @@ uv sync --group test
 
 Install the JAX build for your accelerator in the same environment, following
 [JAX's installation guide](https://docs.jax.dev/en/latest/installation.html).
-For an Apple GPU, that is [jax-graft](https://github.com/dfm/jax-graft).
+For an Apple GPU, use dwax's `graft` extra instead, which installs
+[jax-graft](https://github.com/dfm/jax-graft). It needs Python 3.12, and this
+repository pins 3.11, so set the version for the whole terminal session:
+
+```bash
+export UV_PYTHON=3.12
+uv sync --group test --extra graft
+```
 
 Run the compiler probes:
 

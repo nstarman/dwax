@@ -21,6 +21,7 @@ import quax
 from jax.experimental import pallas as pl
 
 import dwax
+from dwax._src.optional_deps import OptDeps
 from dwax.eft import two_prod, two_sum
 
 from .conftest import max_rel_err, random_dw, to_dec
@@ -220,6 +221,7 @@ def test_tpu():
 
 
 @pytest.mark.metal
+@pytest.mark.skipif(not OptDeps.JAX_GRAFT, reason="needs the graft extra")
 @pytest.mark.skipif(BACKEND not in ("mtl", "metal"), reason="needs an Apple GPU")
 def test_metal():
     # jax-graft compiles XLA's kernels to Metal; whether its shader compiler
