@@ -24,6 +24,7 @@ __all__ = (
     "pair",
     "get_kernel_mode",
     "kernel_mode",
+    "precision",
     "set_kernel_mode",
 )
 
@@ -33,6 +34,7 @@ from typing import Any as _Any
 
 from . import eft, pair
 from ._src.kernels import KernelMode, get_kernel_mode, kernel_mode, set_kernel_mode
+from ._src.ops import precision
 from ._version import version as __version__  # noqa: F401
 
 # The `DoubleWord` layer builds on quax and JAX's experimental hijax API. If

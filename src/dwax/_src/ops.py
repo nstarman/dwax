@@ -13,31 +13,114 @@ about ``3u**2`` (add) and ``7u**2`` (multiply, no-FMA variant DWTimesDW1).
 Special values follow IEEE semantics on ``hi``: whenever the plain
 component-precision result is not finite (inf, overflow, NaN), it is returned
 as ``(result, 0)`` instead of the NaN the error-free transformations would
-produce. Exact zeros keep the sign IEEE gives them.
+produce. Exact zeros keep the sign IEEE gives them. ``checks="none"`` (see
+`precision`) drops that fix-up.
+
+The ``*_fp`` functions take one plain operand ``y`` of the component dtype
+(a double-word number with ``lo = 0``) and use the cheaper mixed algorithms of
+the same paper: DWPlusFP (Algorithm 4, ``2u**2``), DWTimesFP2/DWTimesFP3
+(Algorithms 8 and 9, ``3u**2`` / ``2u**2``) and DWDivFP3 (Algorithm 15,
+``3u**2``).
 """
 
 __all__ = (
     "P",
     "Pair",
     "add",
+    "add_fp",
     "div",
+    "div_fp",
     "dot_general",
     "integer_pow",
     "mul",
+    "mul_fp",
     "neg",
     "pairwise_sum",
+    "precision",
     "sqrt",
     "sub",
 )
 
+import contextlib
 import math
-from collections.abc import Sequence
-from typing import NamedTuple
+from collections.abc import Iterator, Sequence
+from typing import Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
 
-from .eft import fast_two_sum, two_prod, two_sum
+from .eft import (
+    _ACCURACY,
+    _ALGORITHM,
+    _CHECKS,
+    TwoProdAlgorithm,
+    _check,
+    fast_two_sum,
+    two_prod,
+    two_sum,
+)
+
+
+@contextlib.contextmanager
+def precision(
+    *,
+    checks: Literal["ieee", "none"] | None = None,
+    accuracy: Literal["accurate", "sloppy"] | None = None,
+    two_prod: TwoProdAlgorithm | None = None,
+) -> Iterator[None]:
+    """Set dwax's trace-time settings inside a ``with`` block (this thread only).
+
+    Settings left as None keep their current value; all are restored on exit.
+    They are read when a function is traced and are part of JAX's jit cache
+    keys, so a jitted function re-traces when they change.
+
+    - `checks`: ``"ieee"`` (default) returns ``(fl(x op y), 0)`` wherever the
+      plain result is inf or NaN, and IEEE's signed zeros. ``"none"`` skips
+      those fix-ups (an ``isfinite`` and a few selects per operation): only
+      for finite inputs and results, where it is bit-identical to ``"ieee"``
+      except for the sign of exact zeros. Overflow then gives NaN, not inf.
+    - `accuracy`: ``"accurate"`` (default) or ``"sloppy"``. Sloppy addition is
+      SloppyDWPlusDW (Joldes, Muller and Popescu 2017, Algorithm 5): 11 flops
+      instead of 20, but no relative error bound when ``x`` and ``y`` cancel
+      (absolute error about ``3u**2 (|x| + |y|)``); a double word plus a plain
+      float is Kahan's compensated-summation step (4 flops, see `add_fp`).
+      Sloppy division is DWDivDW2
+      (Algorithm 17, one correction step, ``15u**2 + 56u**3``) and, by a plain
+      float, DWDivFP3 (Algorithm 15, ``3u**2``). Multiplication is the same
+      in both: DWTimesDW1 already drops the ``lo * lo`` term.
+    - `two_prod`: as `dwax.eft.two_prod_algorithm`.
+
+    Examples
+    --------
+    >>> import dwax
+    >>> from dwax import pair
+    >>> with dwax.precision(checks="none", accuracy="sloppy"):
+    ...     x = pair.add(pair.from_float(0.1), pair.from_float(0.2))
+    >>> round(float(pair.to_numpy(x)), 14)
+    0.3
+
+    """
+    if checks not in (None, "ieee", "none"):
+        msg = f"unknown checks {checks!r}"
+        raise ValueError(msg)
+    if accuracy not in (None, "accurate", "sloppy"):
+        msg = f"unknown accuracy {accuracy!r}"
+        raise ValueError(msg)
+    if two_prod is not None:
+        _check(two_prod)
+    with contextlib.ExitStack() as stack:
+        for state, value in (
+            (_CHECKS, checks),
+            (_ACCURACY, accuracy),
+            (_ALGORITHM, two_prod),
+        ):
+            if value is not None:
+                stack.enter_context(state(value))
+        yield
+
+
+def _sloppy() -> bool:
+    return _ACCURACY.value == "sloppy"
 
 
 class Pair(NamedTuple):
@@ -85,8 +168,11 @@ def _fixup(out: Pair, naive: jnp.ndarray) -> Pair:
 
     `naive` is the operation done once in component precision. Where it is
     inf or NaN the double-word algorithm would give NaN, so use it as is. Where
-    the double-word result is exactly zero, use `naive`'s signed zero.
+    the double-word result is exactly zero, use `naive`'s signed zero. A no-op
+    under ``checks="none"``.
     """
+    if _CHECKS.value == "none":
+        return out
     finite = jnp.isfinite(naive)
     zero = (out.hi == 0) & (naive == 0)
     keep = finite & ~zero
@@ -101,7 +187,14 @@ def neg(x: Pair) -> Pair:
 
 
 def add(x: Pair, y: Pair) -> Pair:
-    """``x + y``: AccurateDWPlusDW, relative error <= 3u^2."""
+    """``x + y``: AccurateDWPlusDW, relative error <= 3u^2.
+
+    Under ``accuracy="sloppy"``, SloppyDWPlusDW (Algorithm 5): no relative bound
+    under cancellation, absolute error about ``3u^2 (|x| + |y|)``.
+    """
+    if _sloppy():
+        s, e = two_sum(x.hi, y.hi)
+        return _fixup(_renorm(s, e + (x.lo + y.lo)), x.hi + y.hi)
     s, e = two_sum(x.hi, y.hi)
     t, f = two_sum(x.lo, y.lo)
     e = e + t
@@ -127,7 +220,18 @@ def mul(x: Pair, y: Pair) -> Pair:
 
 
 def div(x: Pair, y: Pair) -> Pair:
-    """``x / y``: long division with two correction steps."""
+    """``x / y``: long division with two correction steps.
+
+    Under ``accuracy="sloppy"``, DWDivDW2 (Algorithm 17): one correction step
+    with DWTimesFP1 (Algorithm 7), relative error <= 15u^2 + 56u^3.
+    """
+    if _sloppy():
+        th = x.hi / y.hi
+        ch, cl1 = two_prod(y.hi, th)  # DWTimesFP1(y, th)
+        t, tl1 = fast_two_sum(ch, y.lo * th)
+        rh, rl = fast_two_sum(t, tl1 + cl1)
+        tl = ((x.hi - rh) + (x.lo - rl)) / y.hi
+        return _fixup(_renorm(th, tl), th)
     q1 = x.hi / y.hi
     r = sub(x, mul(P(q1), y))
     q2 = r.hi / y.hi
@@ -135,6 +239,52 @@ def div(x: Pair, y: Pair) -> Pair:
     q3 = r.hi / y.hi
     s, e = fast_two_sum(q1, q2)
     return _fixup(add(P(s, e), P(q3)), q1)
+
+
+def add_fp(x: Pair, y: jnp.ndarray) -> Pair:
+    """``x + y`` for a plain `y` of the component dtype: DWPlusFP (Algorithm 4).
+
+    Relative error <= 2u^2. With ``y`` as ``(y, 0)`` it gives the same value as
+    `add` (AccurateDWPlusDW then only adds zeros), in 10 flops instead of 20.
+
+    Under ``accuracy="sloppy"``, Kahan's compensated-summation step in 4 flops:
+    ``Fast2Sum(x.hi, fl(y + x.lo))``, for an accumulator taking increments
+    smaller than itself (``|x.hi| >= |y + x.lo|``). Its error is the rounding
+    of ``y + x.lo``, at most ``u |y + x.lo|`` (not ``u^2 |x + y|``), so it
+    builds up over many steps as in a Kahan sum, which it reproduces bit for
+    bit (with ``x.lo`` minus Kahan's compensation).
+    """
+    if _sloppy():
+        return _fixup(P(*fast_two_sum(x.hi, y + x.lo)), x.hi + y)
+    s, e = two_sum(x.hi, y)
+    return _fixup(_renorm(s, x.lo + e), x.hi + y)
+
+
+def mul_fp(x: Pair, y: jnp.ndarray) -> Pair:
+    """``x * y`` for a plain `y` of the component dtype.
+
+    DWTimesFP2 (Algorithm 8, relative error <= 3u^2), which is DWTimesFP3
+    (Algorithm 9, <= 2u^2) where the compiler contracts ``cl1 + xl * y`` into
+    one FMA. The same value as `mul` with ``y`` as ``(y, 0)``, without its
+    ``xh * 0`` term.
+    """
+    p, e = two_prod(x.hi, y)
+    return _fixup(_renorm(p, e + x.lo * y), x.hi * y)
+
+
+def div_fp(x: Pair, y: jnp.ndarray) -> Pair:
+    """``x / y`` for a plain `y` of the component dtype.
+
+    Under ``accuracy="sloppy"``, DWDivFP3 (Algorithm 15): relative error
+    <= 3u^2, one division correction. Otherwise `div` with ``y`` as ``(y, 0)``
+    (the same values as before).
+    """
+    if not _sloppy():
+        return div(x, P(y))
+    th = x.hi / y
+    ph, pl = two_prod(th, y)
+    tl = (((x.hi - ph) - pl) + x.lo) / y  # x.hi - ph exact (Sterbenz)
+    return _fixup(_renorm(th, tl), th)
 
 
 def sqrt(x: Pair) -> Pair:

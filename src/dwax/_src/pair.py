@@ -159,6 +159,57 @@ def _binary(fn: Callable[[Pair, Pair], Pair], x: Operand, y: Operand) -> Pair:
     return fence(fn(a, b))
 
 
+def _plain(y: Operand, dtype: Any) -> jax.Array | None:
+    """Return `y` as a component-dtype array if it is exactly one, else None.
+
+    Such a plain operand takes the mixed ``*_fp`` algorithms. An array of the
+    component dtype qualifies; so does a Python or NumPy scalar or array that
+    the component dtype holds exactly. A wider value that would need a ``lo``
+    word does not: it takes the full double-word path.
+    """
+    if isinstance(y, Pair):
+        return None
+    try:
+        arr = np.asarray(y)
+    except jax.errors.TracerArrayConversionError:  # traced: its dtype decides
+        return y if jnp.result_type(y) == dtype else None  # type: ignore[return-value]
+    if isinstance(y, jax.Array):
+        return y if y.dtype == dtype else None
+    if not (
+        jnp.issubdtype(arr.dtype, jnp.floating)
+        or jnp.issubdtype(arr.dtype, jnp.integer)
+    ):
+        return None
+    with np.errstate(over="ignore", invalid="ignore"):
+        cast = arr.astype(dtype)
+        exact = np.array_equal(cast.astype(arr.dtype), arr, equal_nan=True)
+    return jnp.asarray(cast) if exact else None
+
+
+def _mixed(
+    fallback: Callable[[Pair, Pair], Pair],
+    x: Operand,
+    y: Operand,
+    right: Callable[[Pair, jax.Array], Pair],
+    left: Callable[[Pair, jax.Array], Pair] | None = None,
+) -> Pair:
+    """Pick the mixed algorithm when one operand is plain (`_plain`).
+
+    ``right(x, y)`` for a `Pair` `x` and plain `y`, ``left(y, x)`` the other
+    way round, else ``fallback(x, y)``.
+    """
+    p, q, fn = (x, y, right) if isinstance(x, Pair) else (y, x, left)
+    if fn is not None and isinstance(p, Pair):
+        dtype = _dtype(p)
+        b = _plain(q, dtype)
+        if b is not None:
+            a = _operand(p, dtype)
+            shape = jnp.broadcast_shapes(a.shape, jnp.shape(b))
+            a = Pair(*(jnp.broadcast_to(v, shape) for v in a))
+            return fence(fn(a, jnp.broadcast_to(lax.optimization_barrier(b), shape)))
+    return _binary(fallback, x, y)
+
+
 def _unary(fn: Callable[[Pair], Pair], x: Pair) -> Pair:
     a = _operand(x, _dtype(x))
     return fence(fn(a))
@@ -176,6 +227,9 @@ def _compare(op: str, x: Operand, y: Operand) -> jax.Array:
 def add(x: Operand, y: Operand, /) -> Pair:
     """``x + y``, relative error at most about ``3 u**2``.
 
+    With one operand a plain array of the component dtype (or a value it holds
+    exactly), DWPlusFP: ``2 u**2``, half the flops, the same value.
+
     Examples
     --------
     >>> from dwax import pair
@@ -184,11 +238,11 @@ def add(x: Operand, y: Operand, /) -> Pair:
     0.3
 
     """
-    return _binary(ops.add, x, y)
+    return _mixed(ops.add, x, y, ops.add_fp, ops.add_fp)
 
 
 def sub(x: Operand, y: Operand, /) -> Pair:
-    """``x - y``, relative error at most about ``3 u**2``.
+    """``x - y``, relative error at most about ``3 u**2`` (DWPlusFP as `add`).
 
     Examples
     --------
@@ -198,11 +252,20 @@ def sub(x: Operand, y: Operand, /) -> Pair:
     0.2
 
     """
-    return _binary(ops.sub, x, y)
+    return _mixed(
+        ops.sub,
+        x,
+        y,
+        lambda a, b: ops.add_fp(a, -b),
+        lambda a, b: ops.add_fp(ops.neg(a), b),
+    )
 
 
 def mul(x: Operand, y: Operand, /) -> Pair:
     """``x * y``, relative error at most about ``11 u**2``.
+
+    With one operand a plain array of the component dtype (or a value it holds
+    exactly), DWTimesFP2: ``3 u**2`` (``2 u**2`` with an FMA), the same value.
 
     Examples
     --------
@@ -212,11 +275,14 @@ def mul(x: Operand, y: Operand, /) -> Pair:
     0.3
 
     """
-    return _binary(ops.mul, x, y)
+    return _mixed(ops.mul, x, y, ops.mul_fp, ops.mul_fp)
 
 
 def div(x: Operand, y: Operand, /) -> Pair:
     """``x / y``, by long division with two correction steps.
+
+    Under ``dwax.precision(accuracy="sloppy")``: DWDivDW2 (one correction), or
+    DWDivFP3 (``3 u**2``) when `y` is a plain array of the component dtype.
 
     Examples
     --------
@@ -226,7 +292,7 @@ def div(x: Operand, y: Operand, /) -> Pair:
     0.33333333333333
 
     """
-    return _binary(ops.div, x, y)
+    return _mixed(ops.div, x, y, ops.div_fp)
 
 
 def maximum(x: Operand, y: Operand, /) -> Pair:

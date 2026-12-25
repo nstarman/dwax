@@ -43,6 +43,27 @@ _ALGORITHM = jax_config.enum_state(
     include_in_jit_key=True,
     include_in_trace_context=True,
 )
+# The settings of `dwax.precision`, JAX config states like the one above.
+_CHECKS = jax_config.enum_state(
+    "dwax_checks",
+    ["ieee", "none"],
+    "ieee",
+    "dwax special values: 'ieee' (inf/NaN/signed-zero fix-ups) or 'none' "
+    "(finite inputs and results assumed; no fix-ups).",
+    include_in_jit_key=True,
+    include_in_trace_context=True,
+)
+_ACCURACY = jax_config.enum_state(
+    "dwax_accuracy",
+    ["accurate", "sloppy"],
+    "accurate",
+    "dwax add and div algorithms: 'accurate' or 'sloppy' (SloppyDWPlusDW, "
+    "DWDivDW2, DWDivFP3; Kahan's step for a double word plus a float).",
+    include_in_jit_key=True,
+    include_in_trace_context=True,
+)
+
+
 _UINT = {2: jnp.uint16, 4: jnp.uint32, 8: jnp.uint64}
 
 
@@ -223,6 +244,9 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     float32, 0.25 for float16) ``e`` is subnormal and is partly or wholly lost
     to flush-to-zero, so the bound and normalisation no longer hold there.
     Where the plain product is inf, NaN or zero, ``(fl(a * b), 0)`` is returned.
+    Under ``dwax.precision(checks="none")`` the rescaling and that fix-up are
+    skipped (about 24 flops in all): inputs and product must then stay in the
+    normal range, above ``2**(2p) * smallest_normal`` and below ``max / 8``.
 
     Examples
     --------
@@ -235,6 +259,12 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
 
     """
     a, b = jnp.asarray(a), jnp.asarray(b)
+    if _CHECKS.value == "none":  # no rescaling: products in the normal range assumed
+        ah, al = split_bits(a)
+        bh, bl = split_bits(b)
+        m, me = two_sum(ah * bl, al * bh)
+        p, pe = fast_two_sum(ah * bh, m)
+        return fast_two_sum(p, pe + (me + al * bl))
     fi = jnp.finfo(a.dtype)
     k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
     thr_f = float(fi.smallest_normal) * 2.0**k
@@ -308,7 +338,9 @@ compiler neither contracts nor reorders), elsewhere `two_prod_split`."""
 two_prod_p.multiple_results = True
 two_prod_p.def_impl(_two_prod_fallback)
 two_prod_p.def_abstract_eval(lambda a, b: [a, a])
-mlir.register_lowering(two_prod_p, mlir.lower_fun(_two_prod_fallback, multiple_results=True))
+mlir.register_lowering(
+    two_prod_p, mlir.lower_fun(_two_prod_fallback, multiple_results=True)
+)
 
 
 def _two_prod_jvp(primals: Any, tangents: Any) -> Any:
