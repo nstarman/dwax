@@ -44,6 +44,21 @@ If a probe fails, the backend applies a rewrite dwax does not yet defend
 against. Results there are no better than the component dtype; please open an
 issue with the failing test and the JAX version.
 
+## Known limits on an Apple GPU
+
+These come from running the whole test suite with jax-graft 0.0.5 on an M2 Pro.
+Pairs of float32 keep their precision, with these exceptions:
+
+- **float64 raises.** Apple GPUs have no float64, so neither float64 components
+  nor float64 input arrays under `jax_enable_x64` work.
+- **bfloat16 components silently lose `lo` under `jit`.** XLA skips the rounding
+  to bfloat16 between operations. Set
+  `XLA_FLAGS=--xla_allow_excess_precision=false` before importing JAX to keep
+  it.
+- **On JAX 0.12, `erfc`, `erfinv`, `gammaln` and `digamma` raise**, for plain
+  arrays too. jax-graft 0.0.5 cannot read an operation that JAX 0.12 emits for
+  them. They work on JAX 0.11.2.
+
 ## See also
 
 - [Sharp bits](../explanation/sharp-bits.md#compilers-rewrite-floating-point-code)
