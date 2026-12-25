@@ -1,8 +1,8 @@
 # Copyright (c) 2026, Nathaniel Starkman.
 """Doctest configuration.
 
-Sybil collects the examples in ``README.md``, the ``docs/`` pages and the
-docstrings under ``src/`` as tests, so every ``pytest`` session runs them
+Sybil collects the examples in ``README.md``, the ``docs/`` and ``skills/`` pages
+and the docstrings under ``src/`` as tests, so every ``pytest`` session runs them
 alongside the unit tests. pytest's own doctest plugin is off (``-p no:doctest``
 in ``pyproject.toml``) so nothing is collected twice.
 """

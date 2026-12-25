@@ -24,6 +24,9 @@
   - changed-files:
       - any-glob-to-any-file:
           - "README.md"
+          - "AGENTS.md"
+          - "skills/**"
+          - ".github/skills/**"
           - "CONTRIBUTING.md"
           - "docs/**"
 
