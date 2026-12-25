@@ -36,9 +36,7 @@ def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
     q = quax.quaxify(fn)
 
     def method(self: "DoubleWord", other: Any) -> Any:
-        if not isinstance(
-            other, DoubleWord | jax.Array | np.ndarray | np.generic | int | float
-        ):
+        if not isinstance(other, OperandLike):
             return NotImplemented
         return q(other, self) if reflected else q(self, other)
 
@@ -282,3 +280,7 @@ class DoubleWord(HiValue):
         if dtype is None:
             dtype = np.longdouble if hi.dtype == jnp.float64 else np.float64
         return np.asarray(hi).astype(dtype) + np.asarray(lo).astype(dtype)
+
+
+OperandLike = DoubleWord | jax.Array | np.ndarray | np.generic | int | float
+"""What a `DoubleWord` operator takes as its other operand."""
