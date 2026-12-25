@@ -182,7 +182,7 @@ def _points(name, dtype, n, *, first_only=False):
         random_dw(rng, n, dtype, lo, hi) for lo, hi in ranges[: 1 if first_only else 3]
     ]
     return DoubleWord(
-        jnp.concatenate([p.hi for p in parts]), jnp.concatenate([p.lo for p in parts])
+        jnp.concat([p.hi for p in parts]), jnp.concat([p.lo for p in parts])
     )
 
 
