@@ -45,7 +45,7 @@ from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 from . import elementary, ops, special, transcendental
 from .convert import split_plain
 from .eft import two_sum
-from .fence import fence
+from .fence import assert_plain, fence
 from .hitype import DW, DWSpec, DWTy
 
 # ---------------------------------------------------------------------------
@@ -635,7 +635,9 @@ class Compare(HiPrim):
         super().__init__()
 
     def expand(self, x: DW, y: DW) -> Any:
-        return ops.compare(self.op, _pair(x), _pair(y))
+        # `fence` or `two_prod` refuses a hidden `DoubleWord` elsewhere.
+        pairs = (ops.Pair(*map(assert_plain, _pair(v))) for v in (x, y))
+        return ops.compare(self.op, *pairs)
 
     def jvp(self, primals: Any, tangents: Any) -> Any:
         return self(*primals), _float0_zeros(self.out_aval)

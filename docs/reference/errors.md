@@ -10,11 +10,13 @@ shown in angle brackets, as `<mode>`.
 ``No dwax rule for this primitive, so the DoubleWord would be rounded to its component dtype. Register a rule, or leave the type explicitly with `.to_hi()`.``
 :   **When.** A function under `quax.quaxify` applies an operation to a
     `DoubleWord` that dwax has no rule for, such as
-    `jax.scipy.special.i0e`.
+    `jax.scipy.special.i0e`. Or it combines a `DoubleWord` argument with one
+    that it closes over, using a Python operator.
     **Cause.** dwax refuses to turn the pair into a plain array, which would
     silently round it to the component dtype.
     **Fix.** Check [Supported operations](supported.md). If you only need
     component precision for that step, convert explicitly with `.to_hi()`.
+    Pass a closed-over `DoubleWord` as an argument.
 
 ### `ValueError`
 

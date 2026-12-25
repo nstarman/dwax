@@ -3,11 +3,14 @@
 
 __all__ = ("DoubleWord",)
 
+import operator
+from collections.abc import Callable
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+import quax
 from jax._src import core as jax_core
 from jaxtyping import Array, ArrayLike
 from plum import dispatch
@@ -23,6 +26,21 @@ def _presented(component: Any) -> Any:
     if component == jnp.float32 and jax.config.read("jax_enable_x64"):
         return jnp.dtype(jnp.float64)
     return component
+
+
+def _binary(fn: Callable[[Any, Any], Any], *, reflected: bool = False) -> Any:
+    """Make a dunder that runs `fn` through `quax.quaxify`.
+
+    Other operand types get `NotImplemented`, so Python can try theirs.
+    """
+    q = quax.quaxify(fn)
+
+    def method(self: "DoubleWord", other: Any) -> Any:
+        if not isinstance(other, OperandLike):
+            return NotImplemented
+        return q(other, self) if reflected else q(self, other)
+
+    return method
 
 
 class DoubleWord(HiValue):
@@ -42,6 +60,13 @@ class DoubleWord(HiValue):
 
     A primitive without a `dwax` rule raises rather than silently rounding to
     the component dtype. Leave the type on purpose with `to_hi` or `to_numpy`.
+
+    The arithmetic and comparison operators work outside `quax.quaxify` too,
+    with plain arrays and Python numbers as the other operand: ``0.5 * x``
+    is ``quax.quaxify(operator.mul)(0.5, x)``. So code that only does
+    arithmetic (an integrator's update step, say) needs no `quaxify`. ``==``
+    and ``!=`` keep their Python (pytree) meaning; compare with
+    ``quax.quaxify(jnp.equal)``.
 
     Parameters
     ----------
@@ -64,6 +89,29 @@ class DoubleWord(HiValue):
 
     leaf: DW
     """The hijax value."""
+
+    # NumPy defers to the operators below instead of looping over elements.
+    __array_ufunc__ = None
+
+    __add__ = _binary(operator.add)
+    __radd__ = _binary(operator.add, reflected=True)
+    __sub__ = _binary(operator.sub)
+    __rsub__ = _binary(operator.sub, reflected=True)
+    __mul__ = _binary(operator.mul)
+    __rmul__ = _binary(operator.mul, reflected=True)
+    __truediv__ = _binary(operator.truediv)
+    __rtruediv__ = _binary(operator.truediv, reflected=True)
+    __pow__ = _binary(operator.pow)
+    __rpow__ = _binary(operator.pow, reflected=True)
+    __matmul__ = _binary(operator.matmul)
+    __rmatmul__ = _binary(operator.matmul, reflected=True)
+    __lt__ = _binary(operator.lt)
+    __le__ = _binary(operator.le)
+    __gt__ = _binary(operator.gt)
+    __ge__ = _binary(operator.ge)
+    __neg__ = quax.quaxify(operator.neg)
+    __pos__ = quax.quaxify(operator.pos)
+    __abs__ = quax.quaxify(operator.abs)
 
     @classmethod
     def unwrap_operands(cls, args: tuple[Any, ...], /) -> list[Any]:
@@ -232,3 +280,7 @@ class DoubleWord(HiValue):
         if dtype is None:
             dtype = np.longdouble if hi.dtype == jnp.float64 else np.float64
         return np.asarray(hi).astype(dtype) + np.asarray(lo).astype(dtype)
+
+
+OperandLike = DoubleWord | jax.Array | np.ndarray | np.generic | int | float
+"""What a `DoubleWord` operator takes as its other operand."""
