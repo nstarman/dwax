@@ -33,6 +33,13 @@ that backend is JAX's default:
 | TPU                          | `uv run pytest -m tpu`   |
 | Apple GPU, through jax-graft | `uv run pytest -m metal` |
 
+dwax's own Pallas kernels compile for the default backend, so run their tests on
+the accelerator too:
+
+```bash
+uv run pytest tests/test_kernels.py
+```
+
 If a probe fails, the backend applies a rewrite dwax does not yet defend
 against. Results there are no better than the component dtype; please open an
 issue with the failing test and the JAX version.

@@ -229,12 +229,12 @@ def compare(op: str, x: IPair, y: IPair) -> Any:
     eq_hi = x.hi == y.hi
     if op in {"eq", "ne"}:
         eq = eq_hi & (x.lo == y.lo)
-        return eq if op == "eq" else ~eq
+        return eq if op == "eq" else eq ^ True
     if op in {"gt", "le"}:
         x, y = y, x
         op = "lt" if op == "gt" else "ge"
     lt = (x.hi < y.hi) | (eq_hi & (x.lo < y.lo))
-    return lt if op == "lt" else ~lt
+    return lt if op == "lt" else lt ^ True
 
 
 def select(which: Any, x: IPair, y: IPair) -> IPair:
@@ -332,7 +332,7 @@ def _udivrem(nh: Any, nl: Any, dh: Any, dl: Any) -> tuple[Any, Any, Any, Any]:
         xh, xl = _ushl1(xh, xl)
         rh, rl = _ushl1(rh, rl)
         rl = rl | bit
-        ge = ~_ult(rh, rl, dh, dl)
+        ge = _ult(rh, rl, dh, dl) ^ True
         sh, sl = _usub(rh, rl, dh, dl)
         rh, rl = jnp.where(ge, sh, rh), jnp.where(ge, sl, rl)
         qh, ql = _ushl1(qh, ql)
