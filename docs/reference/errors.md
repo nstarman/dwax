@@ -10,7 +10,7 @@ shown in angle brackets, as `<mode>`.
 ``No dwax rule for this primitive, so the DoubleWord would be rounded to its component dtype. Register a rule, or leave the type explicitly with `.to_hi()`.``
 :   **When.** A function under `quax.quaxify` applies an operation to a
     `DoubleWord` that dwax has no rule for, such as
-    `jax.scipy.special.gammaln`.
+    `jax.scipy.special.i0e`.
     **Cause.** dwax refuses to turn the pair into a plain array, which would
     silently round it to the component dtype.
     **Fix.** Check [Supported operations](supported.md). If you only need
@@ -46,9 +46,15 @@ shown in angle brackets, as `<mode>`.
 
 ### `NotImplementedError`
 
-`DoubleWord does not support .at[].apply; gather, apply, then .set`
-:   **When.** `x.at[idx].apply(f)` on a `DoubleWord` under `quaxify`.
-    **Fix.** Gather `x[idx]`, apply `f`, and write it back with `.at[idx].set`.
+`DoubleWord supports polygamma(m, x) only for a constant m of 0 or 1`
+:   **When.** `jax.scipy.special.polygamma(m, x)` on a `DoubleWord` with another
+    `m`, or under `jax.jit` with an `m` that JAX has traced. The third
+    derivative of `gammaln` inside `quaxify` reaches it too.
+    **Fix.** For `m = 1`, differentiate `digamma` instead.
+
+`DoubleWord does not support derivatives of polygamma(1, x)`
+:   **When.** The third derivative of `gammaln`, or the second of `digamma`,
+    taken outside `quaxify`.
 
 ## `DoubleInt`
 
@@ -61,12 +67,6 @@ shown in angle brackets, as `<mode>`.
     silently truncate it to one word.
     **Fix.** Check [Supported operations](supported.md#doubleint), or leave the
     type with `.to_numpy()` outside `quaxify`.
-
-### `NotImplementedError`
-
-`DoubleInt does not support .at[].apply; gather, apply, then .set`
-:   **When.** `x.at[idx].apply(f)` on a `DoubleInt` under `quaxify`.
-    **Fix.** Gather `x[idx]`, apply `f`, and write it back with `.at[idx].set`.
 
 ### `TypeError`
 

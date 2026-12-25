@@ -108,6 +108,8 @@ SPECIAL = [math.inf, -math.inf, 1000.0, -1000.0, 0.0, -1.0, math.nan, -0.0, 1e-3
         jax.nn.sigmoid,
         jax.scipy.special.erf,
         jax.scipy.special.erfc,
+        jax.scipy.special.erfinv,
+        jax.scipy.special.gammaln,
         jnp.exp2,
         jnp.tan,
         jnp.arcsin,
