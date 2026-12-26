@@ -40,6 +40,7 @@ _ALGORITHM = jax_config.enum_state(
     include_in_trace_context=True,
 )
 _UINT = {2: jnp.uint16, 4: jnp.uint32, 8: jnp.uint64}
+_INT = {2: jnp.int16, 4: jnp.int32, 8: jnp.int64}
 
 
 def splitter(dtype: "jnp.dtype | type", /) -> float:
@@ -189,8 +190,11 @@ def split_bits(a: Any, /) -> tuple[Any, Any]:
         with np.errstate(invalid="ignore"):  # inf - inf: lo is NaN, as traced
             return h, a - h
     else:
-        bits = lax.bitcast_convert_type(a, uint)
-        m, hf, em = (jnp.asarray(v, uint) for v in (mask, half, expmask))
+        # Signed, for the same bits: Mosaic GPU cannot take a constant above
+        # the int64 maximum, which `mask` is for float64. So write it as -2**n.
+        sint = _INT[a.dtype.itemsize]
+        bits = lax.bitcast_convert_type(a, sint)
+        m, hf, em = (jnp.asarray(v, sint) for v in (-(1 << nclear), half, expmask))
         up = (bits + hf) & m
         trunc = ((up & em) == em) | ((bits & em) == em)
         h = lax.bitcast_convert_type(jnp.where(trunc, bits & m, up), a.dtype)
@@ -255,8 +259,9 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     big = q >= jnp.asarray(top, a.dtype)
     four, quarter = jnp.asarray(4.0, a.dtype), jnp.asarray(0.25, a.dtype)
     a_le = jnp.abs(a_s) <= jnp.abs(b_s)
-    fa = jnp.where(small & a_le, pup, jnp.where(big & ~a_le, quarter, one))
-    fb = jnp.where(small & ~a_le, pup, jnp.where(big & a_le, quarter, one))
+    a_gt = a_le ^ True  # not `~`: Mosaic GPU cannot lower it on booleans
+    fa = jnp.where(small & a_le, pup, jnp.where(big & a_gt, quarter, one))
+    fb = jnp.where(small & a_gt, pup, jnp.where(big & a_le, quarter, one))
     post = jnp.where(small, pdown, jnp.where(big, four, one))
     ah, al = split_bits(a_s * fa)
     bh, bl = split_bits(b_s * fb)

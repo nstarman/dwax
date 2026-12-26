@@ -5,11 +5,13 @@ __all__ = (
     "KernelMode",
     "get_kernel_mode",
     "kernel_mode",
+    "has_triton",
     "resolve_impl",
     "set_kernel_mode",
 )
 
 import contextlib
+import importlib
 from collections.abc import Iterator
 from typing import Literal, TypeAlias
 
@@ -26,8 +28,8 @@ def set_kernel_mode(mode: KernelMode, /) -> None:
     """Set how `dwax` chooses kernels.
 
     - ``"auto"`` (default): the reference implementation everywhere, for now.
-      The Pallas kernels are verified only in interpret mode and are not yet
-      tuned for TPU or GPU, so they are opt-in until they are.
+      The Pallas kernels are tested on NVIDIA GPUs but have not been run on a
+      TPU yet, and are not tuned, so they are opt-in.
     - ``"reference"``: always the `jax.numpy` implementation.
     - ``"pallas"``: always Pallas; on CPU through Pallas's interpreter (slow,
       for testing).
@@ -58,6 +60,15 @@ def kernel_mode(mode: KernelMode, /) -> Iterator[None]:
         yield
     finally:
         set_kernel_mode(old)
+
+
+def has_triton() -> bool:
+    """Whether this JAX has Pallas's Triton backend, removed in JAX 0.12.2."""
+    try:
+        importlib.import_module("jax.experimental.pallas.triton")
+    except ImportError:
+        return False
+    return True
 
 
 def resolve_impl() -> Impl:

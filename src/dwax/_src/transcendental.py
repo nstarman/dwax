@@ -455,7 +455,7 @@ def _sin_shifted(a: Pair, shift: int) -> Pair:
     r2 = fence(_muladd(r, r, split_bits(r.hi)))
     # sin(r) = r S(r**2) or cos(r) = C(r**2), by the quadrant. One series whose
     # coefficients are chosen per element, not both series and then a choice.
-    q = jnp.remainder(k + shift, 4)
+    q = _mod(k + shift, 4)
     odd = (q == 1) | (q == 3)
     c = _inv_factorials(dtype, _TRIG[_p(dtype)])
     signed = [w if n % 4 in (0, 1) else (-w[0], -w[1]) for n, w in enumerate(c)]
@@ -512,7 +512,7 @@ def tan(a: Pair) -> Pair:
     fin = jnp.isfinite(a.hi)
     k, r = _reduce_pio2(P(jnp.where(fin, a.hi, 0), jnp.where(fin, a.lo, 0)))
     s, c = _sincos_reduced(r)
-    odd = jnp.remainder(k, 2) == 1  # tan(r + pi/2) = -cos(r) / sin(r)
+    odd = _mod(k, 2) == 1  # tan(r + pi/2) = -cos(r) / sin(r)
     out = div(_where(odd, neg(c), s), _where(odd, s, c))
     return _trig_fallback(a, out, jnp.tan(a.hi))
 
@@ -711,7 +711,14 @@ def floor(a: Pair) -> Pair:
     return P(jnp.where(fl == 0, fh, s), jnp.where(fin, e, jnp.zeros_like(e)))
 
 
+def _mod(x: Any, n: int) -> Any:
+    """``x mod n``, exact for integer-valued `x` and `n` a power of 2.
+
+    Not `jnp.remainder`: Pallas's Mosaic GPU backend cannot lower it on floats.
+    """
+    return x - n * jnp.floor(x / n)
+
+
 def _is_odd(n: Pair) -> Any:
     """Whether the integer `n` is odd."""
-    two = jnp.asarray(2.0, n.hi.dtype)
-    return jnp.remainder(jnp.remainder(n.hi, two) + jnp.remainder(n.lo, two), two) == 1
+    return _mod(_mod(n.hi, 2) + _mod(n.lo, 2), 2) == 1

@@ -2,13 +2,9 @@
 
 dwax has Pallas kernels for `dot_general` and `sum`, off by default. You can
 also run dwax arithmetic inside a Pallas kernel of your own. Both are tested on
-CPU through Pallas's interpreter, and lower to Mosaic TPU and, on JAX older than
-0.12.2, to Triton on a GPU. They are not yet tuned for GPU or TPU; check them on
-your hardware first (see the last section).
-
-JAX 0.12.2 removed Pallas's Triton backend, and dwax does not support its
-replacement, Mosaic GPU, yet. On a GPU with JAX 0.12.2 or newer, keep the
-default kernel mode, which does not use Pallas.
+CPU through Pallas's interpreter, and lower to Mosaic GPU (NVIDIA) and Mosaic
+TPU. Their tests pass on NVIDIA GPUs (A100 and H200) but have not been run on a
+TPU yet; check them on your hardware first (see the last section).
 
 ## Turn on dwax's kernels
 
@@ -35,10 +31,11 @@ print(
 )  # 5.186961971048731e-13
 ```
 
-On a TPU, or a GPU with JAX older than 0.12.2, this compiles the kernel;
-elsewhere it runs it through Pallas's interpreter, which is slow and meant for
-testing. `dwax.set_kernel_mode("auto")` goes back to the default, which uses the
-`jax.numpy` reference implementation everywhere for now.
+On an NVIDIA GPU or a TPU this compiles the kernel; on a CPU it runs it through
+Pallas's interpreter, which is slow and meant for testing. AMD GPUs use Pallas's
+Triton backend, which JAX removed in 0.12.2; from then on they get the reference
+implementation. `dwax.set_kernel_mode("auto")` goes back to the default, which
+uses the `jax.numpy` reference implementation everywhere for now.
 
 To use the kernels for one block of code only, use the context manager:
 
@@ -99,8 +96,9 @@ hi, lo = pl.pallas_call(kernel, out_shape=out_shape, interpret=True)(x.hi, x.lo)
 y = dwax.DoubleWord(hi, lo)
 ```
 
-Drop `interpret=True` on a TPU, or on a GPU with JAX older than 0.12.2. Let's
-check the result against float64:
+Drop `interpret=True` on a TPU. An NVIDIA GPU needs a different entry point; see
+[On an NVIDIA GPU](#on-an-nvidia-gpu) below. Let's check the result against
+float64:
 
 ```python
 xn = x.to_numpy()
@@ -142,17 +140,71 @@ print(
 The functions are the same algorithms as the `DoubleWord` ones, so the result
 matches the `quax.quaxify` kernel above.
 
-A few things to know when writing the kernel:
+### On an NVIDIA GPU
 
+Since JAX 0.12.2, Pallas compiles for GPUs only through its Mosaic GPU backend,
+and only kernels written with `plgpu.kernel`, not `pl.pallas_call`. The dwax
+part is the same: build a `Pair` or a `DoubleWord` from the refs, compute, and
+write the two words back. This kernel runs `f_pair` from above on 128 elements
+per block:
+
+```python
+from jax.experimental.pallas import mosaic_gpu as plgpu
+
+
+def gpu_kernel(hi_ref, lo_ref, out_hi_ref, out_lo_ref):
+    block = pl.ds(jax.lax.axis_index("block") * 128, 128)
+    y = f_pair(pair.Pair(hi_ref[block], lo_ref[block]))
+    plgpu.store(out_hi_ref.at[block], y.hi, optimized=False)
+    plgpu.store(out_lo_ref.at[block], y.lo, optimized=False)
+
+
+def f_gpu(x):  # x.hi and x.lo have shape (n,), with n a multiple of 128
+    out = jax.ShapeDtypeStruct(x.hi.shape, x.hi.dtype)
+    run = plgpu.kernel(
+        gpu_kernel,
+        out_type=(out, out),
+        grid=(x.hi.shape[0] // 128,),
+        grid_names=("block",),
+        compiler_params=plgpu.CompilerParams(
+            lowering_semantics=plgpu.LoweringSemantics.Lane
+        ),
+    )
+    return pair.Pair(*run(x.hi, x.lo))
+```
+
+Two choices there matter:
+
+- **Ask for lane semantics.** Newer JAX defaults to warpgroup semantics, which
+  works out array layouts by solving a system of constraints. Double-word
+  functions are large graphs, and one `pair.exp` takes about a minute to lower
+  that way, against under a second with lane semantics.
+- **Store with `plgpu.store(..., optimized=False)`.** The refs of a
+  `plgpu.kernel` are in global memory, where JAX 0.12 rejects
+  `ref[...] = value`. Older JAX has no `plgpu.store`; write
+  `out_hi_ref[block] = y.hi` there.
+
+### Things to know
+
+- On JAX 0.10.2, Mosaic GPU needs a Hopper GPU (such as an H100) or newer. On an
+  A100, compiling any Mosaic GPU kernel there, dwax's included, ends the Python
+  process with `LLVM ERROR: Cannot select: intrinsic %llvm.nvvm.elect.sync`. JAX
+  0.12.1 and 0.12.2 work on an A100.
 - Keep the block shape one the backend accepts. Mosaic TPU wants the last two
-  dimensions to be multiples of 8 and 128; Triton wants powers of two.
+  dimensions to be multiples of 8 and 128; Mosaic GPU wants the block to divide
+  evenly among 128 lanes.
 - Supported operations inside a kernel are those in
   [Supported operations](../reference/supported.md), as far as the Pallas
-  backend has lowerings for the primitives they use.
+  backend has lowerings for the primitives they use. On Mosaic GPU some are
+  missing, and `acos`, `asin`, `atan`, `atan2`, `digamma`, `erfc`, `erfinv`,
+  `pow`, `rem` and `tan` raise. `integer_pow` works.
 - dwax lowers its own `lax.optimization_barrier` and fusion fence as an identity
   in Triton and Mosaic TPU kernels, so they cost nothing there. `dwax.pair`
   functions use the same two guards. This applies to every kernel in the process
   once dwax is imported.
+- For Mosaic GPU, dwax adds lowerings for `is_finite`, `floor` and `log1p` (and
+  `sqrt` in older JAX), which JAX does not have. Those too apply to every kernel
+  in the process, except where JAX has its own.
 
 ## Check the kernels on your hardware
 
@@ -168,4 +220,4 @@ kernel" section of `tests/test_backends.py` (a kernel like the one above).
 - [Sharp bits: kernels are opt-in](../explanation/sharp-bits.md#kernels-are-opt-in)
   explains why the default mode does not use the kernels yet.
 - [Sharp bits: compilers rewrite floating-point code](../explanation/sharp-bits.md#compilers-rewrite-floating-point-code)
-  covers FMA contraction in Triton.
+  covers FMA contraction in GPU kernels.

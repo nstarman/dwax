@@ -196,21 +196,45 @@ def test_kernel_lowers_to_mosaic_tpu():
 # On hardware
 
 
-def _on_hardware():
+def _call_mosaic_gpu(x):
+    plgpu = pytest.importorskip("jax.experimental.pallas.mosaic_gpu")
+
+    def body(h_ref, l_ref, oh_ref, ol_ref):
+        y = quax.quaxify(_mix)(dwax.DoubleWord(h_ref[...], l_ref[...]))
+        for ref, val in ((oh_ref, y.hi), (ol_ref, y.lo)):
+            if hasattr(plgpu, "store"):  # JAX >= 0.12
+                plgpu.store(ref, val, optimized=False)
+            else:
+                ref[...] = val
+
+    params = plgpu.CompilerParams(lowering_semantics=plgpu.LoweringSemantics.Lane)
+    out = (jax.ShapeDtypeStruct(x.hi.shape, x.dtype),) * 2
+    return plgpu.kernel(body, out_type=out, compiler_params=params)(x.hi, x.lo)
+
+
+def test_kernel_lowers_to_mosaic_gpu():
+    x = _kernel_input()
+    lowered = jax.jit(_call_mosaic_gpu).trace(x).lower(lowering_platforms=("cuda",))
+    assert "mosaic_gpu" in lowered.as_text()
+
+
+def _on_hardware(call=_call):
     x = _kernel_input((8, BL))
     ref = to_dec(quax.quaxify(_mix)(x))
     # Plain XLA on the device: contraction and excess precision.
     y = jax.jit(quax.quaxify(_mix))(x)
     assert max_rel_err(y, ref) < 1e-13, "XLA"
     # Inside a compiled kernel.
-    oh, ol = jax.jit(_call)(x)
+    oh, ol = jax.jit(call)(x)
     assert max_rel_err(dwax.DoubleWord(oh, ol), ref) < 1e-13, "kernel"
 
 
 @pytest.mark.gpu
 @pytest.mark.skipif(BACKEND not in ("gpu", "cuda", "rocm"), reason="needs a GPU")
 def test_gpu():
-    _on_hardware()
+    # Mosaic GPU is NVIDIA only; JAX < 0.12.2 has Triton for AMD.
+    amd = "amd" in jax.devices()[0].device_kind.lower() or BACKEND == "rocm"
+    _on_hardware(_call if amd else _call_mosaic_gpu)
 
 
 @pytest.mark.tpu

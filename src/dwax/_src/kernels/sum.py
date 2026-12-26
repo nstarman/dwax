@@ -20,8 +20,9 @@ from jaxtyping import Array
 
 from dwax._src import ops
 
+from . import mosaic_gpu
 from ._common import dw_add, pad_to
-from .config import Impl
+from .config import Impl, has_triton
 
 LANES = 128
 BR, BN = 8, 8 * LANES
@@ -80,6 +81,16 @@ def _pallas_rows(x: ops.Pair, *, interpret: bool) -> ops.Pair:
     return ops.Pair(hi, lo)
 
 
+def _reference_rows(x: ops.Pair) -> ops.Pair:
+    return ops.pairwise_sum(x, axis=1)
+
+
+def _mosaic_gpu_rows(x: ops.Pair) -> ops.Pair:
+    if 0 in x.hi.shape:
+        return _reference_rows(x)
+    return ops.pairwise_sum(ops.Pair(*mosaic_gpu.row_sum(x.hi, x.lo)), axis=1)
+
+
 def row_sum(x: ops.Pair, axes: tuple[int, ...], *, impl: Impl) -> ops.Pair:
     """Sum a component pair over `axes`, with implementation `impl`."""
     if impl == "reference" or not axes:
@@ -99,7 +110,9 @@ def row_sum(x: ops.Pair, axes: tuple[int, ...], *, impl: Impl) -> ops.Pair:
     else:
         compiled = functools.partial(_pallas_rows, interpret=False)
         interpreted = functools.partial(_pallas_rows, interpret=True)
+        triton = compiled if has_triton() else _reference_rows
+        cuda = _mosaic_gpu_rows if mosaic_gpu.available() else triton
         out = jax.lax.platform_dependent(
-            rows, tpu=compiled, cuda=compiled, rocm=compiled, default=interpreted
+            rows, tpu=compiled, cuda=cuda, rocm=triton, default=interpreted
         )
     return ops.Pair(out.hi.reshape(out_shape), out.lo.reshape(out_shape))

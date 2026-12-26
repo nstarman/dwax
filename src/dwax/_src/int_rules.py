@@ -720,7 +720,7 @@ def _convert(x: DoubleInt, new_dtype: Any) -> Any:
         return x  # `jnp` inserts no-op casts freely; stay a DoubleInt.
     p = x.pair()
     if new == jnp.bool_:
-        return ~intops.is_zero(p)
+        return intops.is_zero(p) ^ True
     if jnp.issubdtype(new, jnp.integer):
         return intops.to_wide(p, new)
     if jnp.issubdtype(new, jnp.floating):
