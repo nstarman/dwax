@@ -21,7 +21,7 @@ def test_shape_ops_are_exact(dtype):
     def f(x):
         y = x.reshape(2, 3, 4).transpose(2, 0, 1)[::-1, :, 1:]
         y = jnp.broadcast_to(y[:, None], (4, 5, 2, 2))
-        return jnp.concatenate([y, y[:1]], axis=0).squeeze()
+        return jnp.concat([y, y[:1]], axis=0).squeeze()
 
     out = f(x)
     y = d.reshape(2, 3, 4).transpose(2, 0, 1)[::-1, :, 1:]
@@ -226,7 +226,7 @@ def test_grad_through_dynamic_slice_and_joins(dtype):
 
     def f(x):
         a = jax.lax.dynamic_slice(x, (i,), (3,))
-        b = jnp.concatenate([jnp.roll(x, 1), x[:2]])
+        b = jnp.concat([jnp.roll(x, 1), x[:2]])
         return jnp.sum(a * a) + x[i] * x[i] + jnp.sum(b * b)
 
     ref = [k * v for k, v in zip([4, 4, 6, 4, 4, 2], to_dec(x), strict=True)]

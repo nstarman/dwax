@@ -123,7 +123,7 @@ def test_doubleword_constants_survive_jit(make):
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
 def test_infinite_constant_has_zero_lo(jit):
     x = dwax.DoubleWord(jnp.asarray([1.0, -1.0], jnp.float32))
-    f = quax.quaxify(lambda x: jnp.concatenate([x, jnp.array([jnp.inf], jnp.float32)]))
+    f = quax.quaxify(lambda x: jnp.concat([x, jnp.array([jnp.inf], jnp.float32)]))
     y = (jax.jit(f) if jit else f)(x)
     np.testing.assert_array_equal(np.asarray(y.lo), np.zeros(3, np.float32))
     np.testing.assert_array_equal(y.to_numpy(), [1.0, -1.0, np.inf])
