@@ -66,7 +66,7 @@ def precision(
     *,
     checks: Literal["ieee", "none"] | None = None,
     accuracy: Literal["accurate", "sloppy"] | None = None,
-    two_prod: TwoProdAlgorithm | None = None,
+    two_prod: TwoProdAlgorithm | None = None,  # pylint: disable=redefined-outer-name
 ) -> Iterator[None]:
     """Set dwax's trace-time settings inside a ``with`` block (this thread only).
 

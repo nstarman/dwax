@@ -16,8 +16,8 @@ import quax
 from jax.experimental import pallas as pl
 
 import dwax
-from dwax.eft import two_prod_algorithm
 from dwax import pair
+from dwax.eft import two_prod_algorithm
 from dwax.pair import Pair
 
 from .conftest import TOL, max_rel_err, random_dw, to_dec
@@ -431,14 +431,21 @@ def test_fma_lowers_to_triton_fma(monkeypatch):
 
     def kern(h_ref, l_ref, oh_ref, ol_ref):
         y = pair.mul(Pair(h_ref[...], l_ref[...]), Pair(l_ref[...], h_ref[...]))
-        z = pair.mul(Pair(h_ref[0], l_ref[0]), Pair(h_ref[1], l_ref[1]))  # 0-d: scalars in Triton
+        z = pair.mul(
+            Pair(h_ref[0], l_ref[0]), Pair(h_ref[1], l_ref[1])
+        )  # 0-d: scalars in Triton
         oh_ref[...], ol_ref[...] = y.hi + z.hi, y.lo + z.lo
 
     p = _kernel_input()
     out = (jax.ShapeDtypeStruct(p.hi.shape, p.hi.dtype),) * 2
     call = pl.pallas_call(kern, out_shape=out, compiler_params=tr.CompilerParams())
     with two_prod_algorithm("fma"):
-        text = jax.jit(call).trace(p.hi, p.lo).lower(lowering_platforms=("cuda",)).as_text()
+        text = (
+            jax.jit(call)
+            .trace(p.hi, p.lo)
+            .lower(lowering_platforms=("cuda",))
+            .as_text()
+        )
     assert "fma.rn.f32" in text
 
 

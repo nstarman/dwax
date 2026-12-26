@@ -359,7 +359,7 @@ multiply and one fused multiply-add (PTX ``mul.rn`` and ``fma.rn``, which the
 compiler neither contracts nor reorders), elsewhere `two_prod_split`."""
 two_prod_p.multiple_results = True
 two_prod_p.def_impl(_two_prod_fallback)
-two_prod_p.def_abstract_eval(lambda a, b: [a, a])
+two_prod_p.def_abstract_eval(lambda a, _: [a, a])
 mlir.register_lowering(
     two_prod_p, mlir.lower_fun(_two_prod_fallback, multiple_results=True)
 )

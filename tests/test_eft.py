@@ -13,8 +13,8 @@ from dwax.eft import (
     splitter,
     two_prod,
     two_prod_algorithm,
-    two_prod_split,
     two_prod_fma,
+    two_prod_split,
     two_prod_veltkamp,
     two_sum,
 )
