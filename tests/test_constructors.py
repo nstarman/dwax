@@ -1,5 +1,5 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""The `from_` constructors of `DoubleWord` and `DoubleInt`."""
+"""The `from_` constructors and `plum` conversions of `DoubleWord` and `DoubleInt`."""
 
 from collections.abc import Iterator
 from decimal import Decimal
@@ -8,6 +8,7 @@ from fractions import Fraction
 import jax
 import jax.numpy as jnp
 import numpy as np
+import plum
 import pytest
 
 from dwax import DoubleInt, DoubleWord
@@ -216,3 +217,74 @@ def test_doubleint_from_doubleword():
     np.testing.assert_array_equal(
         DoubleInt.from_(x, rounding="floor").to_numpy(), [2**40, -3]
     )
+
+
+# ---------------------------------------------------------------------------
+# plum.convert
+
+
+@pytest.mark.parametrize("cls", [DoubleWord, DoubleInt])
+@pytest.mark.parametrize(
+    "value",
+    [np.array([1, -3]), jnp.array([1, -3]), np.int32(5), 5, [1, 2], (1, 2)],
+    ids=["ndarray", "jax", "np-scalar", "int", "list", "tuple"],
+)
+def test_convert_matches_from_(cls, value):
+    got, want = plum.convert(value, cls), cls.from_(value)
+    assert type(got) is cls
+    assert got.component_dtype == want.component_dtype
+    for g, w in zip(_parts(got), _parts(want)):
+        np.testing.assert_array_equal(g, w)
+
+
+@pytest.mark.usefixtures("x64")
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_convert_jax_round_trip(jit):
+    def f(a):
+        x = plum.convert(a, DoubleWord)
+        return x, plum.convert(x, jax.Array)
+
+    xs = jnp.array([0.1, 1 / 3, np.pi])  # float64
+    x, back = (jax.jit(f) if jit else f)(xs)
+    assert np.all(np.asarray(x.lo) != 0)
+    assert back.dtype == jnp.float64
+    np.testing.assert_array_equal(back, x.to_numpy())
+
+
+@pytest.mark.usefixtures("x64")
+def test_convert_gradient():
+    def f(a):
+        return jnp.sum(plum.convert(plum.convert(a, DoubleWord), jax.Array) ** 2)
+
+    np.testing.assert_array_equal(jax.grad(f)(jnp.array([1.5, -2.0])), [3.0, -4.0])
+
+
+def test_convert_doubleint_under_jit():
+    x = jax.jit(lambda a: plum.convert(a, DoubleInt))(jnp.array([-3, 7]))
+    np.testing.assert_array_equal(x.to_numpy(), [-3, 7])
+
+
+@pytest.mark.parametrize(
+    "x",
+    [
+        DoubleWord.from_(np.array([0.1, 1 / 3])),
+        DoubleWord.from_(0.1),
+        DoubleInt.from_(np.array([2**40, -3])),
+        DoubleInt.from_(2**40),
+    ],
+    ids=["dw", "dw-scalar", "di", "di-scalar"],
+)
+def test_convert_to_numpy(x):
+    y = plum.convert(x, np.ndarray)
+    assert isinstance(y, np.ndarray)  # for a scalar too
+    np.testing.assert_array_equal(y, x.to_numpy())
+
+
+def test_convert_same_type_is_identity():
+    x = DoubleWord.from_(0.1)
+    assert plum.convert(x, DoubleWord) is x
+
+
+def test_convert_doubleint_to_jax_array_raises():
+    with pytest.raises(TypeError, match="Cannot convert"):
+        plum.convert(DoubleInt.from_(2**40), jax.Array)

@@ -1,23 +1,30 @@
 # Copyright (c) 2026, Nathaniel Starkman.
-"""The `from_` constructors of `DoubleWord` and `DoubleInt`.
+"""The `from_` constructors and `plum` conversions of `DoubleWord` and `DoubleInt`.
 
 Each class declares an abstract `plum` method ``from_``; the overloads live
 here, after both classes and the lifting helpers in `rules` exist. Add an
 overload with ``@DoubleWord.from_.dispatch`` (or ``DoubleInt``'s), its first
 parameter annotated ``cls: type[DoubleWord]``, under a name of its own, as the
 quax rules have.
+
+An overload under ``@_converts(source, cls)`` also serves ``plum.convert``. The
+conversions back to arrays are at the end.
 """
 
 __all__: tuple[str, ...] = ()
 
+from collections.abc import Callable
 from decimal import Decimal
 from fractions import Fraction
-from typing import Any
+from functools import partial
+from typing import Any, TypeVar
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.core import Tracer
 from jaxtyping import ArrayLike
+from plum import add_conversion_method
 
 from .core import DoubleWord
 from .dint import DoubleInt
@@ -25,6 +32,26 @@ from .rules import _lift
 
 HostLike = np.ndarray | np.generic | bool | int | float | list[Any] | tuple[Any, ...]
 """Values split on the host, in NumPy, at their full precision."""
+
+# `plum.convert` looks at `type(x)`, and a tracer's is not a `jax.Array` subclass.
+_JaxArray: Any = jax.Array | Tracer
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+
+def _converts(source: Any, target: type) -> Callable[[F], F]:
+    """Also use a `from_` overload for ``plum.convert(x: source, target)``.
+
+    `plum.convert` then calls the overload's body itself, with its default
+    keywords, and does not dispatch a second time through `from_`.
+    """
+
+    def register(f: F) -> F:
+        add_conversion_method(source, target, partial(f, target))
+        return f
+
+    return register
+
 
 # ---------------------------------------------------------------------------
 # DoubleWord
@@ -39,6 +66,7 @@ def _round_fraction(cls: type[DoubleWord], x: Fraction, dtype: Any) -> DoubleWor
 
 
 @DoubleWord.from_.dispatch
+@_converts(HostLike, DoubleWord)
 def from_host_dw(
     cls: type[DoubleWord], x: HostLike, /, *, dtype: Any = jnp.float32
 ) -> DoubleWord:
@@ -59,6 +87,7 @@ def from_host_dw(
 
 
 @DoubleWord.from_.dispatch
+@_converts(_JaxArray, DoubleWord)
 def from_array_dw(
     cls: type[DoubleWord], x: jax.Array, /, *, dtype: Any = jnp.float32
 ) -> DoubleWord:
@@ -185,6 +214,7 @@ def from_doubleint_dw(
 
 
 @DoubleInt.from_.dispatch
+@_converts(HostLike, DoubleInt)
 def from_host_di(
     cls: type[DoubleInt], x: HostLike, /, *, dtype: Any = jnp.int32
 ) -> DoubleInt:
@@ -193,6 +223,7 @@ def from_host_di(
 
 
 @DoubleInt.from_.dispatch
+@_converts(_JaxArray, DoubleInt)
 def from_array_di(
     cls: type[DoubleInt], x: jax.Array, /, *, dtype: Any = jnp.int32
 ) -> DoubleInt:
@@ -231,3 +262,14 @@ def from_doubleword_di(
 ) -> DoubleInt:
     """Round a `DoubleWord` to an integer exactly (see `from_doubleword`)."""
     return cls.from_doubleword(x, dtype, rounding=rounding)
+
+
+# ---------------------------------------------------------------------------
+# To arrays
+#
+# No `DoubleInt` to `jax.Array`: with x64 off, JAX has no integer to hold one.
+
+add_conversion_method(DoubleWord, jax.Array, lambda obj: obj.to_array())
+# `np.asarray`: for a scalar, `to_numpy` gives a `np.generic`.
+add_conversion_method(DoubleWord, np.ndarray, lambda obj: np.asarray(obj.to_numpy()))
+add_conversion_method(DoubleInt, np.ndarray, lambda obj: np.asarray(obj.to_numpy()))
