@@ -96,7 +96,9 @@ def scatter_combine(  # noqa: PLR0913, PLR0917
     ts = t[order]
     m, n = ts.size, x.size
     last = jnp.append(ts[1:] != ts[:-1], True) & (ts >= 0)
-    where_to = jnp.where(last, ts, n + jnp.arange(m))  # distinct, out of range: dropped
+    # Distinct. Partial results go past the n targets, into room that is sliced
+    # off: on jax-mps 0.11.1, dropping out-of-range indices gave wrong sums.
+    where_to = jnp.where(last, ts, n + jnp.arange(m))
 
     @quax.quaxify
     def segments(x: Any, u: Any, init: Any) -> Any:
@@ -107,8 +109,8 @@ def scatter_combine(  # noqa: PLR0913, PLR0917
             shifted = lax.pad(s[: m - d], init, [(d, 0, 0)])
             s = combine(s, jnp.where(same, shifted, init))
             d *= 2
-        into = jnp.broadcast_to(init, (n,))
-        total = into.at[where_to].set(s, mode="drop", unique_indices=True)
+        into = jnp.broadcast_to(init, (n + m,))
+        total = into.at[where_to].set(s, unique_indices=True)[:n]
         return combine(x, total.reshape(x.shape))
 
     return segments(x, updates, init)

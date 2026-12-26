@@ -44,9 +44,13 @@ readme = "README.md"
 requires-python = ">=3.11"
 
 [project.optional-dependencies]
-# Apple GPUs. jax-graft has wheels for Apple silicon only, and needs Python 3.12.
+# Apple GPUs. Both plugins have wheels for Apple silicon only, and need Python
+# 3.12. jax-mps holds JAX at 0.11, so it is locked separately (see tool.uv).
 graft = [
   "jax-graft>=0.0.5; python_version >= '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+mps = [
+  "jax-mps>=0.11.1; python_version >= '3.12' and sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
 
 [project.urls]
@@ -99,6 +103,8 @@ test = [
 
 
 [tool.uv]
+# Each makes itself JAX's default device; `mps` also needs an older JAX.
+conflicts = [[{ extra = "graft" }, { extra = "mps" }]]
 # Floors for transitive dependencies, so `--resolution lowest` (the oldest-deps
 # CI job) does not pick ancient sdists that no longer build.
 constraint-dependencies = [
@@ -215,7 +221,7 @@ log_level = "INFO"
 markers = [
   "gpu: needs an NVIDIA or AMD GPU (run on hardware; skipped elsewhere)",
   "tpu: needs a TPU (skipped elsewhere)",
-  "metal: needs an Apple GPU through jax-graft (skipped elsewhere)",
+  "metal: needs an Apple GPU through jax-graft or jax-mps (skipped elsewhere)",
 ]
 minversion = "8.3"
 testpaths = ["README.md", "docs", "skills", "src", "tests"]
