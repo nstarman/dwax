@@ -37,14 +37,15 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
 
+      # Not `uv sync --upgrade`: see `test-newest` in ci.yml.
       - name: Install
         env:
           PRERELEASE:
             ${{ matrix.deps == 'Pre-release' && 'allow' ||
             'if-necessary-or-explicit' }}
-        run: >-
-          uv sync --no-default-groups --group test --upgrade --prerelease
-          "$PRERELEASE"
+        run: |
+          uv venv
+          uv pip install --upgrade --prerelease "$PRERELEASE" --editable . --group test
 
       - name: Test
         run: uv run --no-sync pytest
