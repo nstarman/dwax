@@ -82,3 +82,26 @@ x = DoubleWord.from_("0.1")
 print(x.component_dtype)  # float32
 print(abs(x.to_numpy() - 0.1) < 1e-15)  # True
 ```
+
+## With `plum.convert`
+
+`plum.convert` goes between arrays and dwax types. From an array it runs the
+same code as `from_`, with the default `dtype`:
+
+```python
+import plum
+
+x = plum.convert(np.array([0.1, 1 / 3]), DoubleWord)  # DoubleWord.from_
+y = plum.convert(x, np.ndarray)  # x.to_numpy()
+z = plum.convert(x, jax.Array)  # x.to_array(); float32 here, as x64 is off
+print(type(y).__name__, z.dtype)  # ndarray float32
+```
+
+The sources are JAX arrays (traced ones too), NumPy arrays, Python numbers,
+lists and tuples. A `DoubleInt` converts from the same sources and to
+`np.ndarray`, but not to `jax.Array`, which cannot hold its values without
+64-bit JAX integers.
+
+`plum` also converts return values: if a `plum`-dispatched function annotated
+`-> jax.Array` returns a `DoubleWord`, the caller gets it rounded to one array,
+without an error.
