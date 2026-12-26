@@ -17,7 +17,7 @@ from plum import dispatch
 from quax.experimental.hijax import HiValue
 
 from .hitype import DW
-from .prims import pack, unpack
+from .prims import pack, to_float, unpack
 
 
 def _presented(component: Any) -> Any:
@@ -59,7 +59,8 @@ class DoubleWord(HiValue):
     in jaxprs, and whose tangents and cotangents are double-word numbers too.
 
     A primitive without a `dwax` rule raises rather than silently rounding to
-    the component dtype. Leave the type on purpose with `to_hi` or `to_numpy`.
+    the component dtype. Leave the type on purpose with `to_hi`, `to_array` or
+    `to_numpy`.
 
     The arithmetic and comparison operators work outside `quax.quaxify` too,
     with plain arrays and Python numbers as the other operand: ``0.5 * x``
@@ -269,6 +270,34 @@ class DoubleWord(HiValue):
     def to_hi(self) -> Array:
         """Round to the component dtype (this is just ``hi``)."""
         return self.hi
+
+    def to_array(self, dtype: Any = None) -> Array:
+        """Return ``hi + lo`` as one JAX array of a floating `dtype`.
+
+        Unlike `to_numpy`, this works under `jax.jit` and other transforms.
+        `dtype` defaults to the dtype the `DoubleWord` presents (`aval`):
+        float64 for float32 components when ``jax_enable_x64`` is on, where the
+        sum loses only the bits beyond float64's 53. A `dtype` no wider than the
+        components gets ``hi``, rounded to it.
+
+        Examples
+        --------
+        >>> import jax, jax.numpy as jnp, numpy as np
+        >>> from dwax import DoubleWord
+        >>> x = DoubleWord.from_numpy(np.array([1 / 3]))
+        >>> jax.jit(lambda x: x.to_array(jnp.float32))(x).dtype
+        dtype('float32')
+
+        """
+        dtype = self.dtype if dtype is None else jnp.dtype(dtype)
+        if not jnp.issubdtype(dtype, jnp.floating):
+            msg = f"to_array needs a floating dtype, got {dtype}"
+            raise TypeError(msg)
+        # `to_float`, not `unpack` and a sum: that doubles gradients (see `Cast`).
+        wide = jnp.result_type(self.component_dtype, dtype)
+        if wide == self.component_dtype:
+            return self.hi.astype(dtype)
+        return to_float(self.leaf, wide).astype(dtype)
 
     def to_numpy(self, dtype: Any = None) -> np.ndarray:
         """Return ``hi + lo`` as a host NumPy array.
