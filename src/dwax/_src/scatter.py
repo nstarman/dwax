@@ -103,7 +103,7 @@ def scatter_combine(  # noqa: PLR0913, PLR0917
         s = u.ravel().at[order].get(unique_indices=True)
         d = 1
         while d < m:
-            same = jnp.concatenate([jnp.zeros(d, bool), ts[d:] == ts[:-d]])
+            same = jnp.concat([jnp.zeros(d, bool), ts[d:] == ts[:-d]])
             shifted = lax.pad(s[: m - d], init, [(d, 0, 0)])
             s = combine(s, jnp.where(same, shifted, init))
             d *= 2

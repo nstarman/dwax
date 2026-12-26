@@ -83,9 +83,7 @@ def _abs_err(got, ref):
 
 
 def _join(*xs):
-    return DoubleWord(
-        jnp.concatenate([x.hi for x in xs]), jnp.concatenate([x.lo for x in xs])
-    )
+    return DoubleWord(jnp.concat([x.hi for x in xs]), jnp.concat([x.lo for x in xs]))
 
 
 # ---------------------------------------------------------------------------

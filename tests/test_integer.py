@@ -347,7 +347,7 @@ def test_structural(comp):
     def f(x):
         y = x.reshape(2, 3, 4).transpose(2, 0, 1)[::-1, :, 1:]
         y = jnp.broadcast_to(y[:, None], (4, 5, 2, 2))
-        return jnp.concatenate([y, y[:1]], axis=0).squeeze()
+        return jnp.concat([y, y[:1]], axis=0).squeeze()
 
     y = m.transpose(2, 0, 1)[::-1, :, 1:]
     y = np.broadcast_to(y[:, None], (4, 5, 2, 2))
