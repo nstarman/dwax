@@ -19,3 +19,7 @@
 ::: dwax.get_kernel_mode
 
 ::: dwax.kernel_mode
+
+---
+
+::: dwax.precision

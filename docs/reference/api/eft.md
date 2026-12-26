@@ -18,6 +18,8 @@
 
 ::: dwax.eft.two_prod_split
 
+::: dwax.eft.two_prod_fma
+
 ::: dwax.eft.two_prod_veltkamp
 
 ## Choosing the product algorithm
