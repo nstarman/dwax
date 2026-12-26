@@ -107,7 +107,24 @@ def two_sum(a: Array, b: Array, /) -> tuple[Array, Array]:
 def fast_two_sum(a: Array, b: Array, /) -> tuple[Array, Array]:
     """As `two_sum`, but only exact when ``|a| >= |b|`` (or ``a == 0``).
 
-    Dekker's FastTwoSum: 3 flops.
+    Dekker's FastTwoSum: 3 flops. The order is not checked: with the smaller
+    argument first, the error term can be silently wrong.
+
+    Examples
+    --------
+    >>> import jax.numpy as jnp
+    >>> from dwax.eft import fast_two_sum
+    >>> big, small = jnp.float32(1.0), jnp.float32(1e-8)
+    >>> s, e = fast_two_sum(big, small)
+    >>> float(s), float(e)
+    (1.0, 9.99999993922529e-09)
+
+    In the wrong order the error is lost:
+
+    >>> s, e = fast_two_sum(small, big)
+    >>> float(s), float(e)
+    (1.0, 0.0)
+
     """
     s = a + b
     e = b - (s - a)
@@ -329,20 +346,51 @@ def set_two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> None:
     """Choose how products are made exact: ``"split"`` or ``"veltkamp"``.
 
     The choice is part of JAX's cache keys, so jitted functions re-trace when
-    it changes.
+    it changes. To change it for one block only, use `two_prod_algorithm`.
+
+    Examples
+    --------
+    >>> from dwax.eft import get_two_prod_algorithm, set_two_prod_algorithm
+    >>> previous = get_two_prod_algorithm()
+    >>> set_two_prod_algorithm("veltkamp")
+    >>> get_two_prod_algorithm()
+    'veltkamp'
+
+    >>> set_two_prod_algorithm(previous)  # put it back
+
     """
     _check(algorithm)
     jax.config.update("dwax_two_prod_algorithm", algorithm)
 
 
 def get_two_prod_algorithm() -> TwoProdAlgorithm:
-    """Return the current `two_prod` algorithm."""
+    """Return the current `two_prod` algorithm.
+
+    Examples
+    --------
+    >>> from dwax.eft import get_two_prod_algorithm
+    >>> get_two_prod_algorithm()
+    'split'
+
+    """
     return _ALGORITHM.value
 
 
 @contextlib.contextmanager
 def two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> Iterator[None]:
-    """Use `algorithm` inside a ``with`` block (in this thread only)."""
+    """Use `algorithm` inside a ``with`` block (in this thread only).
+
+    Examples
+    --------
+    >>> from dwax.eft import get_two_prod_algorithm, two_prod_algorithm
+    >>> with two_prod_algorithm("veltkamp"):
+    ...     get_two_prod_algorithm()
+    'veltkamp'
+
+    >>> get_two_prod_algorithm()
+    'split'
+
+    """
     _check(algorithm)
     with _ALGORITHM(algorithm):
         yield
