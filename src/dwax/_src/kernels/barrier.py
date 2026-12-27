@@ -80,11 +80,13 @@ def _register_triton() -> None:
     def identity(ctx: Any, *args: Any, **_: Any) -> list[Any]:
         return [ensure(x, a) for x, a in zip(args, ctx.avals_in, strict=True)]
 
-    def two_prod(ctx: Any, a: Any, b: Any) -> list[Any]:
+    fallback = tl.lower_fun(_two_prod_fallback, multiple_results=True)
+
+    def two_prod(ctx: Any, a: Any, b: Any, *, checks: str) -> list[Any]:
         # elementwise_inline_asm (the primitive) returns one result of
         # several, so the two-result op is built here.
         if ctx.avals_in[0].dtype != jnp.float32:
-            return tl.lower_fun(_two_prod_fallback, multiple_results=True)(ctx, a, b)
+            return fallback(ctx, a, b, checks=checks)
         a, b = identity(ctx, a, b)
         # The inputs' own types: a 0-d value is a scalar in Triton, not a tensor.
         op: Any = tt.elementwise_inline_asm(

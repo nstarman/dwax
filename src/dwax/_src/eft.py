@@ -340,43 +340,60 @@ def two_prod_veltkamp(a: Array, b: Array, /) -> tuple[Array, Array]:
     return p, e
 
 
-def _two_prod_fallback(a: Array, b: Array) -> list[Array]:
-    return list(two_prod_split(a, b))
+def _two_prod_fallback(a: Array, b: Array, *, checks: str) -> list[Array]:
+    with _CHECKS(checks):  # the setting at trace time, not at lowering
+        return list(two_prod_split(a, b))
+
+
+def _two_prod_abstract(a: Any, b: Any, **_: Any) -> list[Any]:
+    aval = a.update(shape=jnp.broadcast_shapes(a.shape, b.shape))
+    return [aval, aval]
 
 
 two_prod_p = Primitive("dwax_two_prod")
-"""``(fl(a * b), a * b - fl(a * b))``: in Pallas Triton kernels one rounded
-multiply and one fused multiply-add (PTX ``mul.rn`` and ``fma.rn``, which the
-compiler neither contracts nor reorders), elsewhere `two_prod_split`."""
+"""``(fl(a * b), a * b - fl(a * b))``: in Pallas Triton kernels on CUDA one
+rounded multiply and one fused multiply-add (PTX ``mul.rn`` and ``fma.rn``,
+which the compiler neither contracts nor reorders), elsewhere `two_prod_split`
+under the ``checks`` it was bound with."""
 two_prod_p.multiple_results = True
 two_prod_p.def_impl(_two_prod_fallback)
-two_prod_p.def_abstract_eval(lambda a, _: [a, a])
+two_prod_p.def_abstract_eval(_two_prod_abstract)
 mlir.register_lowering(
     two_prod_p, mlir.lower_fun(_two_prod_fallback, multiple_results=True)
 )
 
 
-def _two_prod_jvp(primals: Any, tangents: Any) -> Any:
+def _two_prod_jvp(primals: Any, tangents: Any, *, checks: str) -> Any:
     a, b = primals
     da, db = (ad.instantiate_zeros(t) for t in tangents)
-    p, e = two_prod_p.bind(a, b)
+    p, e = two_prod_p.bind(a, b, checks=checks)
     dp = a * db + da * b
     return [p, e], [dp, jnp.zeros_like(dp)]
 
 
+def _two_prod_batch(args: Any, dims: Any, **params: Any) -> Any:
+    # Both operands batched along axis 0, so they keep one shape (the Triton
+    # rule needs that).
+    size = next(x.shape[d] for x, d in zip(args, dims, strict=True) if d is not None)
+    a, b = (batching.bdim_at_front(x, d, size) for x, d in zip(args, dims, strict=True))
+    return two_prod_p.bind(a, b, **params), (0, 0)
+
+
 ad.primitive_jvps[two_prod_p] = _two_prod_jvp
-batching.defbroadcasting(two_prod_p)
+batching.primitive_batchers[two_prod_p] = _two_prod_batch
 
 
 def two_prod_fma(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p = fl(a * b)`` and ``p + e == a * b``.
 
     ``e = fma(a, b, -p)``. Inside a Pallas Triton kernel on an NVIDIA GPU
-    (float32) that is two instructions and exact unless ``e`` underflows.
-    Under XLA (no FMA operation) it is `two_prod_split`, as accurate as the
-    default and at its cost; Mosaic TPU kernels have no lowering for it. Opt in with
-    ``set_two_prod_algorithm("fma")``. The tangent of ``p`` is the product's;
-    ``e`` gets none, as `jax.grad` through a `Pair` treats the words apart.
+    (float32) that is two instructions and exact unless ``e`` underflows;
+    there ``e`` is NaN where ``p`` is inf or NaN (`two_prod_split` gives 0).
+    Elsewhere (XLA, which has no FMA operation, Mosaic kernels, ROCm, other
+    dtypes) it is `two_prod_split`, as accurate as the default and at its cost.
+    Opt in with ``set_two_prod_algorithm("fma")``. The tangent of ``p`` is the
+    product's; ``e`` gets none, as `jax.grad` through a `Pair` treats the words
+    apart.
 
     Examples
     --------
@@ -389,7 +406,7 @@ def two_prod_fma(a: Array, b: Array, /) -> tuple[Array, Array]:
 
     """
     a, b = jnp.broadcast_arrays(jnp.asarray(a), jnp.asarray(b))
-    p, e = two_prod_p.bind(a, b)
+    p, e = two_prod_p.bind(a, b, checks=_CHECKS.value)
     return p, e
 
 
