@@ -447,11 +447,17 @@ def test_fma_lowers_to_triton_fma(monkeypatch):
             .as_text()
         )
     assert "fma.rn.f32" in text
+    with two_prod_algorithm("fma"):  # PTX is NVIDIA's: two_prod_split on ROCm
+        text = jax.jit(call).trace(p.hi, p.lo).lower(lowering_platforms=("rocm",))
+    assert "fma.rn" not in text.as_text()
 
 
 def test_kernel_lowers_to_mosaic_tpu():
     p = _kernel_input((8, BL))
     text = jax.jit(_call).trace(p).lower(lowering_platforms=("tpu",)).as_text()
+    assert "tpu_custom_call" in text
+    with two_prod_algorithm("fma"):  # two_prod_split there
+        text = jax.jit(_call).trace(p).lower(lowering_platforms=("tpu",)).as_text()
     assert "tpu_custom_call" in text
 
 

@@ -11,6 +11,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 
+import dwax
 from dwax import DoubleWord, pair
 from dwax._src.kernels import barrier, mosaic_gpu
 from dwax._src.kernels.matmul import batched_matmul
@@ -77,6 +78,17 @@ def test_kernels_lower_for_nvidia(dtype):
     text = _lower(lambda a, b: tuple(batched_matmul(a, b, impl="pallas")), a, b)
     assert "mosaic_gpu" in text
     text = _lower(lambda a: tuple(row_sum(a, (0, 2), impl="pallas")), a)
+    assert "mosaic_gpu" in text
+
+
+def test_matmul_lowers_with_fma_two_prod():
+    # Mosaic GPU has no inline PTX rule: the products fall back to
+    # two_prod_split.
+    rng = np.random.default_rng(2)
+    a = pair.Pair(*_random(rng, (2, 70, 5), jnp.float32))
+    b = pair.Pair(*_random(rng, (2, 5, 35), jnp.float32))
+    with dwax.precision(two_prod="fma"):
+        text = _lower(lambda a, b: tuple(batched_matmul(a, b, impl="pallas")), a, b)
     assert "mosaic_gpu" in text
 
 

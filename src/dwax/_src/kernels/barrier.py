@@ -83,9 +83,10 @@ def _register_triton() -> None:
     fallback = tl.lower_fun(_two_prod_fallback, multiple_results=True)
 
     def two_prod(ctx: Any, a: Any, b: Any, *, checks: str) -> list[Any]:
-        # elementwise_inline_asm (the primitive) returns one result of
-        # several, so the two-result op is built here.
-        if ctx.avals_in[0].dtype != jnp.float32:
+        # PTX, so NVIDIA only. elementwise_inline_asm (the primitive) returns
+        # one result of several, so the two-result op is built here.
+        cuda = getattr(ctx.context, "platform", None) == "cuda"
+        if not cuda or ctx.avals_in[0].dtype != jnp.float32:
             return fallback(ctx, a, b, checks=checks)
         a, b = identity(ctx, a, b)
         # The inputs' own types: a 0-d value is a scalar in Triton, not a tensor.
@@ -116,12 +117,15 @@ def _register_mosaic_tpu() -> None:
         return list(args)
 
     tables: Any = getattr(ml, "lowering_rules", None)
+    lower_fun: Any = getattr(ml, "lower_fun", None)
     if isinstance(tables, dict):  # a private API: tolerate it moving
         for rules in tables.values():
             if isinstance(rules, dict):
                 rules.setdefault(lax.optimization_barrier_p, rule)
                 rules.setdefault(fence_p, rule)
                 rules.setdefault(plain_p, lambda _, x: x)
+                if callable(lower_fun):
+                    rules.setdefault(two_prod_p, lower_fun(_two_prod_fallback))
 
 
 def _register_mosaic_gpu() -> None:
@@ -147,6 +151,7 @@ def _register_mosaic_gpu() -> None:
             rules.setdefault(lax.floor_p, lower_fun(floor))
             rules.setdefault(lax.log1p_p, lower_fun(log1p))
             rules.setdefault(lax.sqrt_p, lower_fun(sqrt))
+            rules.setdefault(two_prod_p, lower_fun(_two_prod_fallback))
 
 
 _register_triton()
