@@ -181,6 +181,16 @@ def test_linalg_matches_doubleword(dtype):
         _same(p, w)
 
 
+def test_linalg_checks_shapes():
+    # Without the checks, some of these broadcast and give a wrong answer.
+    a, stack = pair.from_float(jnp.eye(3)), pair.from_float(jnp.ones((3, 3, 3)))
+    for a_, shape in ((a, (1, 3)), (a, (2, 3, 1)), (stack, (3, 3))):
+        with pytest.raises((TypeError, ValueError), match="triangular_solve"):
+            pair.triangular_solve(a_, jnp.ones(shape), left_side=True)
+    with pytest.raises(ValueError, match="square"):
+        pair.cholesky(pair.from_float(jnp.eye(3, 4)))
+
+
 def test_batched_matmul():
     rng = np.random.default_rng(4)
     a = Pair(*(jnp.asarray(rng.normal(size=(3, 4, 5)), jnp.float32) for _ in "hl"))

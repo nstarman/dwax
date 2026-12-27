@@ -1116,6 +1116,8 @@ def cholesky(a: Pair, /) -> Pair:
            [1., 3.]])
 
     """
+    chol = lax.linalg.cholesky
+    jax.eval_shape(lambda x: chol(x, symmetrize_input=False), a.hi)  # check the shape
     return _unary(linalg.cholesky, a)
 
 
@@ -1145,13 +1147,14 @@ def triangular_solve(  # noqa: PLR0913  # as lax.linalg.triangular_solve
            [0.5]])
 
     """
-    return fence(
-        linalg.triangular_solve(
-            *_operands(a, b),
-            left_side=left_side,
-            lower=lower,
-            transpose_a=transpose_a,
-            conjugate_a=False,
-            unit_diagonal=unit_diagonal,
-        )
-    )
+    params = {
+        "left_side": left_side,
+        "lower": lower,
+        "transpose_a": transpose_a,
+        "conjugate_a": False,
+        "unit_diagonal": unit_diagonal,
+    }
+    a, b = _operands(a, b)
+    prim = lax.linalg.triangular_solve_p
+    jax.eval_shape(lambda *xs: prim.bind(*xs, **params), a.hi, b.hi)  # check shapes
+    return fence(linalg.triangular_solve(a, b, **params))

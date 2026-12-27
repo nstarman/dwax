@@ -58,20 +58,18 @@ def cholesky(a: Pair) -> Pair:
 
     def column(j: Any, out: Pair) -> Pair:
         # Columns j and later of `out` are still zero, so the sum runs over k < j.
+        # What lands above the diagonal is never read, and dropped at the end.
         row = _at(out, (..., j, None, slice(None)))
         s = fence(ops.sub(_at(a, (..., j)), _dot(out, row, -1)))
         diag = fence(ops.sqrt(_at(s, (..., j, None))))
-        below = fence(ops.div(s, diag))
-        i = jnp.arange(n)
-        col = (
-            jnp.where(i > j, w, jnp.where(i == j, d, 0))
-            for w, d in zip(below, diag, strict=True)
-        )
-        return _set(out, (..., j), Pair(*col))
+        out = _set(out, (..., j), fence(ops.div(s, diag)))
+        return _set(out, (..., j, j), _at(diag, (..., 0)))
 
     out = lax.fori_loop(0, n, column, P(jnp.zeros_like(a.hi)))
     ok = jnp.all(jnp.diagonal(out.hi, 0, -2, -1) > 0, -1)[..., None, None]
-    return Pair(jnp.where(ok, out.hi, jnp.nan), jnp.where(ok, out.lo, 0))
+    return Pair(
+        jnp.where(ok, jnp.tril(out.hi), jnp.nan), jnp.where(ok, jnp.tril(out.lo), 0)
+    )
 
 
 def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's parameters
@@ -81,14 +79,13 @@ def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's paramete
     left_side: bool,
     lower: bool,
     transpose_a: bool,
-    conjugate_a: bool,
     unit_diagonal: bool,
+    **_: Any,  # conjugate_a: real only
 ) -> Pair:
     """`jax.lax.linalg.triangular_solve` by forward or back substitution.
 
     One row of ``x`` per step, ``x_i = (b_i - sum_k a_ik x_k) / a_ii``.
     """
-    del conjugate_a  # real only
     if b.hi.size == 0:
         return b
     if not left_side:  # x @ a = b  <=>  a^T @ x^T = b^T

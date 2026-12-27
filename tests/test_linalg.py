@@ -2,7 +2,6 @@
 """Dense linear algebra, against exact (Decimal) references."""
 
 import decimal
-from fractions import Fraction
 
 import jax
 import jax.numpy as jnp
@@ -45,27 +44,8 @@ def _spd(rng, shape, cond):
     """Symmetric positive definite matrices of condition number `cond`."""
     q, _ = np.linalg.qr(rng.normal(size=shape))
     w = np.geomspace(1.0, 1.0 / cond, shape[-1])
-    a = (q * w) @ np.matrix_transpose(q)
-    return (a + np.matrix_transpose(a)) / 2
-
-
-def _hilbert(n, dtype):
-    rows = [
-        [DoubleWord.from_(Fraction(1, i + j + 1), dtype=dtype) for j in range(n)]
-        for i in range(n)
-    ]
-    return DoubleWord(
-        jnp.asarray([[x.hi for x in r] for r in rows]),
-        jnp.asarray([[x.lo for x in r] for r in rows]),
-    )
-
-
-def _mT(x):  # noqa: N802
-    return np.swapaxes(x, -1, -2)
-
-
-def _matmul(a, b):
-    return np.einsum("...ij,...jk->...ik", a, b, optimize=False)
+    a = (q * w) @ q.mT
+    return (a + a.mT) / 2
 
 
 def _dec_solve(t, b, *, lower=True):
@@ -74,7 +54,7 @@ def _dec_solve(t, b, *, lower=True):
     x = np.full(b.shape, D(0), dtype=object)
     for i in range(n) if lower else reversed(range(n)):
         known = slice(0, i) if lower else slice(i + 1, n)
-        x[i] = (b[i] - t[i, known] @ x[known]) / t[i, i] if n > 1 else b[i] / t[i, i]
+        x[i] = (b[i] - t[i, known] @ x[known]) / t[i, i]
     return x
 
 
@@ -107,18 +87,19 @@ def test_cholesky_backward_error(dtype, n):
     low = to_dec(_jit(_chol)(a))
     keep = np.tril(np.ones((n, n), bool))
     assert (low[:, ~keep] == 0).all()
-    resid = np.where(keep, to_dec(a) - _matmul(low, _mT(low)), D(0))
-    _assert_small(resid, _matmul(abs(low), abs(_mT(low))), C * n * U2[dtype])
+    resid = np.where(keep, to_dec(a) - low @ low.mT, D(0))
+    _assert_small(resid, abs(low) @ abs(low.mT), C * n * U2[dtype])
 
 
 def test_cholesky_solve_ill_conditioned(dtype):
     # The Hilbert matrix, with condition number 1e10 (n = 8) or 1e18 (n = 13).
     n, cond = (8, 1.6e10) if dtype == jnp.float32 else (13, 1.8e18)
-    a = _hilbert(n, dtype)
+    i = np.arange(n)
+    a = 1 / DoubleWord(jnp.asarray(np.add.outer(i, i) + 1, dtype))
     b = _dw(np.ones((n, 1)), dtype)
     low, x = _jit(lambda a, b: (_chol(a), jsl.cho_solve((_chol(a), True), b)))(a, b)
     ref_low = _dec_cholesky(to_dec(a))
-    ref_x = _dec_solve(_mT(ref_low), _dec_solve(ref_low, to_dec(b)), lower=False)
+    ref_x = _dec_solve(ref_low.mT, _dec_solve(ref_low, to_dec(b)), lower=False)
     for got, ref in ((low, ref_low), (x, ref_x)):
         _assert_small(to_dec(got) - ref, abs(ref).max(), C * n * cond * U2[dtype])
 
@@ -169,10 +150,10 @@ def test_triangular_solve_variants(left_side, lower, transpose_a, unit_diagonal)
     op = np.where(keep, to_dec(td), D(0))
     if unit_diagonal:
         op += np.eye(n, dtype=int)
-    op = _mT(op) if transpose_a else op
+    op = op.mT if transpose_a else op
     lhs = (op, x) if left_side else (x, op)
     _assert_small(
-        to_dec(bd) - _matmul(*lhs), _matmul(*map(abs, lhs)), C * n * U2[dtype]
+        to_dec(bd) - lhs[0] @ lhs[1], abs(lhs[0]) @ abs(lhs[1]), C * n * U2[dtype]
     )
 
 
