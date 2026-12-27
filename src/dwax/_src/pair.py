@@ -191,12 +191,9 @@ def _plain(y: Operand, dtype: Any) -> jax.Array | None:
     """
     if isinstance(y, Pair):
         return None
-    try:
-        arr = np.asarray(y)
-    except jax.errors.TracerArrayConversionError:  # traced: its dtype decides
-        return y if jnp.result_type(y) == dtype else None  # type: ignore[return-value]
-    if isinstance(y, jax.Array):
+    if isinstance(y, jax.Array):  # tracers too: the dtype decides
         return y if y.dtype == dtype else None
+    arr = np.asarray(y)
     if not (
         jnp.issubdtype(arr.dtype, jnp.floating)
         or jnp.issubdtype(arr.dtype, jnp.integer)
@@ -212,6 +209,7 @@ def _mixed(
     fallback: Callable[[Pair, Pair], Pair],
     x: Operand,
     y: Operand,
+    *,
     right: Callable[[Pair, jax.Array], Pair],
     left: Callable[[Pair, jax.Array], Pair] | None = None,
 ) -> Pair:
@@ -260,7 +258,7 @@ def add(x: Operand, y: Operand, /) -> Pair:
     0.3
 
     """
-    return _mixed(ops.add, x, y, ops.add_fp, ops.add_fp)
+    return _mixed(ops.add, x, y, right=ops.add_fp, left=ops.add_fp)
 
 
 def sub(x: Operand, y: Operand, /) -> Pair:
@@ -278,8 +276,8 @@ def sub(x: Operand, y: Operand, /) -> Pair:
         ops.sub,
         x,
         y,
-        lambda a, b: ops.add_fp(a, -b),
-        lambda a, b: ops.add_fp(ops.neg(a), b),
+        right=lambda a, b: ops.add_fp(a, -b),
+        left=lambda a, b: ops.add_fp(ops.neg(a), b),
     )
 
 
@@ -297,7 +295,7 @@ def mul(x: Operand, y: Operand, /) -> Pair:
     0.3
 
     """
-    return _mixed(ops.mul, x, y, ops.mul_fp, ops.mul_fp)
+    return _mixed(ops.mul, x, y, right=ops.mul_fp, left=ops.mul_fp)
 
 
 def div(x: Operand, y: Operand, /) -> Pair:
@@ -314,7 +312,7 @@ def div(x: Operand, y: Operand, /) -> Pair:
     0.33333333333333
 
     """
-    return _mixed(ops.div, x, y, ops.div_fp)
+    return _mixed(ops.div, x, y, right=ops.div_fp)
 
 
 def maximum(x: Operand, y: Operand, /) -> Pair:

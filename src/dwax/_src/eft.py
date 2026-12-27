@@ -43,22 +43,13 @@ _ALGORITHM = jax_config.enum_state(
     include_in_jit_key=True,
     include_in_trace_context=True,
 )
-# The settings of `dwax.precision`, JAX config states like the one above.
+# The `checks` setting of `dwax.precision`, a JAX config state like the one above.
 _CHECKS = jax_config.enum_state(
     "dwax_checks",
     ["ieee", "none"],
     "ieee",
     "dwax special values: 'ieee' (inf/NaN/signed-zero fix-ups) or 'none' "
     "(finite inputs and results assumed; no fix-ups).",
-    include_in_jit_key=True,
-    include_in_trace_context=True,
-)
-_ACCURACY = jax_config.enum_state(
-    "dwax_accuracy",
-    ["accurate", "sloppy"],
-    "accurate",
-    "dwax add and div algorithms: 'accurate' or 'sloppy' (SloppyDWPlusDW, "
-    "DWDivDW2, DWDivFP3).",
     include_in_jit_key=True,
     include_in_trace_context=True,
 )
@@ -432,7 +423,7 @@ def _check(algorithm: str) -> None:
 
 
 def set_two_prod_algorithm(algorithm: TwoProdAlgorithm, /) -> None:
-    """Choose how products are made exact: ``"split"`` or ``"veltkamp"``.
+    """Choose how products are made exact: ``"split"``, ``"veltkamp"`` or ``"fma"``.
 
     The choice is part of JAX's cache keys, so jitted functions re-trace when
     it changes. To change it for one block only, use `two_prod_algorithm`.

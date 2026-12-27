@@ -48,9 +48,9 @@ from typing import Literal, NamedTuple
 
 import jax
 import jax.numpy as jnp
+from jax._src import config as jax_config
 
 from .eft import (
-    _ACCURACY,
     _ALGORITHM,
     _CHECKS,
     TwoProdAlgorithm,
@@ -58,6 +58,18 @@ from .eft import (
     fast_two_sum,
     two_prod,
     two_sum,
+)
+
+# The `accuracy` setting of `precision` (see `eft._ALGORITHM` for why a JAX
+# config state).
+_ACCURACY = jax_config.enum_state(
+    "dwax_accuracy",
+    ["accurate", "sloppy"],
+    "accurate",
+    "dwax add and div algorithms: 'accurate' or 'sloppy' (SloppyDWPlusDW, "
+    "DWDivDW2, DWDivFP3).",
+    include_in_jit_key=True,
+    include_in_trace_context=True,
 )
 
 
@@ -190,10 +202,9 @@ def add(x: Pair, y: Pair) -> Pair:
     Under ``accuracy="sloppy"``, SloppyDWPlusDW (Algorithm 5): no relative bound
     under cancellation, absolute error about ``3u^2 (|x| + |y|)``.
     """
-    if _sloppy():
-        s, e = two_sum(x.hi, y.hi)
-        return _fixup(_renorm(s, e + (x.lo + y.lo)), x.hi + y.hi)
     s, e = two_sum(x.hi, y.hi)
+    if _sloppy():
+        return _fixup(_renorm(s, e + (x.lo + y.lo)), x.hi + y.hi)
     t, f = two_sum(x.lo, y.lo)
     e = e + t
     s, e = fast_two_sum(s, e)
@@ -268,12 +279,12 @@ def div_fp(x: Pair, y: jnp.ndarray) -> Pair:
     <= 3u^2, one division correction. Otherwise `div` with ``y`` as ``(y, 0)``
     (the same values as before).
     """
-    if not _sloppy():
-        return div(x, P(y))
-    th = x.hi / y
-    ph, pl = two_prod(th, y)
-    tl = (((x.hi - ph) - pl) + x.lo) / y  # x.hi - ph exact (Sterbenz)
-    return _fixup(_renorm(th, tl), th)
+    if _sloppy():
+        th = x.hi / y
+        ph, pl = two_prod(th, y)
+        tl = (((x.hi - ph) - pl) + x.lo) / y  # x.hi - ph exact (Sterbenz)
+        return _fixup(_renorm(th, tl), th)
+    return div(x, P(y))
 
 
 def sqrt(x: Pair) -> Pair:

@@ -23,7 +23,7 @@ from typing import Any
 import jax.numpy as jnp
 from jax import lax
 
-from dwax._src.eft import two_prod_p, two_prod_split
+from dwax._src.eft import _two_prod_fallback, two_prod_p
 from dwax._src.fence import fence_p, plain_p
 
 
@@ -56,59 +56,51 @@ def sqrt(x: Any, **_: Any) -> Any:
     return jnp.where(special, x, root)
 
 
-def _register_triton() -> None:
-    try:
-        from jax._src.pallas.triton import lowering as tl  # noqa: PLC0415
-    except ImportError:  # pragma: no cover
-        return
-
-    def rule(ctx: Any, *args: Any, **_: Any) -> list[Any]:
-        return [
-            tl._ensure_ir_value(x, a)  # noqa: SLF001  # pylint: disable=protected-access
-            for x, a in zip(args, ctx.avals_in, strict=True)
-        ]
-
-    rules: Any = getattr(tl, "triton_lowering_rules", None)
-    if not callable(getattr(tl, "_ensure_ir_value", None)):
-        return  # a private API: tolerate it moving
-    if isinstance(rules, dict):
-        rules.setdefault(lax.optimization_barrier_p, rule)
-        rules.setdefault(fence_p, rule)
-        rules.setdefault(plain_p, lambda ctx, x: rule(ctx, x)[0])
-        rules.setdefault(two_prod_p, _triton_two_prod)
-
-
+# TwoProduct by FMA: ``.rn`` instructions are never contracted, so ``p`` is
+# ``fl(a b)`` and ``e`` exact.
 _PTX_TWO_PROD = (
     "{ .reg .f32 t; mul.rn.f32 $0, $2, $3; neg.f32 t, $0; fma.rn.f32 $1, $2, $3, t; }"
 )
 
 
-def _triton_two_prod(ctx: Any, a: Any, b: Any) -> list[Any]:
-    """TwoProduct by FMA in PTX.
+def _register_triton() -> None:
+    # Imported here, not at the top: private modules that a CPU-only or
+    # future JAX may lack, so a failed import just skips the rules.
+    try:
+        from jax._src.pallas.triton import lowering as tl  # noqa: PLC0415
+        from jaxlib.triton import dialect as tt  # noqa: PLC0415
+    except ImportError:  # pragma: no cover
+        return
 
-    ``.rn`` instructions are never contracted, so ``p`` is ``fl(a b)`` and
-    ``e`` exact. The Triton ``elementwise_inline_asm`` primitive returns only
-    one of several results, so the op is built here.
-    """
-    from jax._src.pallas.triton import lowering as tl  # noqa: PLC0415
-    from jaxlib.triton import dialect as tt  # noqa: PLC0415
+    ensure: Any = getattr(tl, "_ensure_ir_value", None)
+    rules: Any = getattr(tl, "triton_lowering_rules", None)
+    if not callable(ensure) or not isinstance(rules, dict):
+        return  # a private API: tolerate it moving
 
-    if ctx.avals_in[0].dtype != jnp.float32:
-        return tl.lower_fun(
-            lambda a, b: list(two_prod_split(a, b)), multiple_results=True
-        )(ctx, a, b)
-    ensure = tl._ensure_ir_value  # noqa: SLF001  # pylint: disable=protected-access
-    a, b = (ensure(x, v) for x, v in zip((a, b), ctx.avals_in, strict=True))
-    # The inputs' own types: a 0-d value is a scalar in Triton, not a tensor.
-    op: Any = tt.elementwise_inline_asm(
-        [a.type, a.type],
-        _PTX_TWO_PROD,
-        constraints="=f,=f,f,f",
-        pure=True,
-        packed_element=1,
-        args=[a, b],
-    )
-    return list(op)
+    def identity(ctx: Any, *args: Any, **_: Any) -> list[Any]:
+        return [ensure(x, a) for x, a in zip(args, ctx.avals_in, strict=True)]
+
+    def two_prod(ctx: Any, a: Any, b: Any) -> list[Any]:
+        # elementwise_inline_asm (the primitive) returns one result of
+        # several, so the two-result op is built here.
+        if ctx.avals_in[0].dtype != jnp.float32:
+            return tl.lower_fun(_two_prod_fallback, multiple_results=True)(ctx, a, b)
+        a, b = identity(ctx, a, b)
+        # The inputs' own types: a 0-d value is a scalar in Triton, not a tensor.
+        op: Any = tt.elementwise_inline_asm(
+            [a.type, a.type],
+            _PTX_TWO_PROD,
+            constraints="=f,=f,f,f",
+            pure=True,
+            packed_element=1,
+            args=[a, b],
+        )
+        return list(op)
+
+    rules.setdefault(lax.optimization_barrier_p, identity)
+    rules.setdefault(fence_p, identity)
+    rules.setdefault(plain_p, lambda ctx, x: identity(ctx, x)[0])
+    rules.setdefault(two_prod_p, two_prod)
 
 
 def _register_mosaic_tpu() -> None:
