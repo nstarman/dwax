@@ -227,8 +227,9 @@ hyperbolic functions and their inverses, `erf`, `erfinv`, `gammaln`, sums and
 products, `@`/`einsum`, max/min, `sort`, cumulative sums, indexing,
 `.at[].set`/`.add`/`.multiply`/`.apply` and the control-flow primitives run. Not
 on a `DoubleWord` yet: functions without their own algorithm (the Bessel
-functions, `betainc`, ...), and `jnp.linalg` solvers and factorisations. These
-raise, by design.
+functions, `betainc`, ...), and most of `jnp.linalg`: `cholesky`,
+`solve_triangular`, `cho_solve` and `norm` run, while `solve`, `inv`, `eigh` and
+`svd` do not. These raise, by design.
 
 To get past a missing operation, in order of preference:
 

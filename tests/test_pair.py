@@ -157,6 +157,30 @@ def test_matmul_and_dot_general(dtype):
     assert pair.matmul(v, Pair(pb.hi, pb.lo)).shape == (4,)
 
 
+def test_linalg_matches_doubleword(dtype):
+    rng = np.random.default_rng(5)
+    (_, x), (pb, _) = _rand(rng, 9, dtype), _rand(rng, 6, dtype)
+    m = dwax.DoubleWord(x.hi.reshape(3, 3), x.lo.reshape(3, 3))
+    pb = Pair(pb.hi.reshape(2, 3), pb.lo.reshape(2, 3))
+    a = quax.quaxify(lambda m: m @ m.T + jnp.eye(3, dtype=dtype))(m)
+
+    @jax.jit
+    @quax.quaxify
+    def want(a, b):
+        low = jax.lax.linalg.cholesky(a, symmetrize_input=False)
+        return low, jax.lax.linalg.triangular_solve(low, b, lower=True)
+
+    @jax.jit
+    def got(a, b):
+        low = pair.cholesky(a)
+        return low, pair.triangular_solve(low, b, lower=True)
+
+    for p, w in zip(
+        got(Pair(a.hi, a.lo), pb), want(a, dwax.DoubleWord(*pb)), strict=True
+    ):
+        _same(p, w)
+
+
 def test_batched_matmul():
     rng = np.random.default_rng(4)
     a = Pair(*(jnp.asarray(rng.normal(size=(3, 4, 5)), jnp.float32) for _ in "hl"))

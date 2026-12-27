@@ -1,0 +1,111 @@
+# Copyright (c) 2026, Nathaniel Starkman.
+"""Small dense linear algebra on ``(hi, lo)`` pairs.
+
+The implementations (the ``expand`` rules) behind `dwax._src.prims.Linalg`;
+nothing here knows about hijax or quax. Each works on a stack of matrices,
+``(..., n, n)``, with a `jax.lax.fori_loop` over the ``n`` columns (or rows), so
+the graph and the compile time hardly grow with ``n``.
+
+Inner products are double-word products summed pairwise, so the classical
+backward-error bounds (Higham, *Accuracy and Stability of Numerical Algorithms*,
+2nd ed., SIAM 2002, chapters 8 and 10) hold with the unit roundoff replaced by a
+small multiple of ``u**2``.
+"""
+
+__all__ = ("cholesky", "triangular_solve")
+
+from typing import Any
+
+import jax.numpy as jnp
+from jax import lax
+
+from . import ops
+from .fence import fence
+from .ops import P, Pair
+
+
+def _at(p: Pair, idx: Any) -> Pair:
+    """``p[idx]`` on both words."""
+    return Pair(p.hi[idx], p.lo[idx])
+
+
+def _set(p: Pair, idx: Any, v: Pair) -> Pair:
+    """``p.at[idx].set(v)`` on both words."""
+    return Pair(p.hi.at[idx].set(v.hi), p.lo.at[idx].set(v.lo))
+
+
+def _mT(p: Pair) -> Pair:  # noqa: N802
+    return Pair(jnp.matrix_transpose(p.hi), jnp.matrix_transpose(p.lo))
+
+
+def _dot(a: Pair, b: Pair, axis: int) -> Pair:
+    """``sum(a * b, axis)``: double-word products, summed pairwise."""
+    # Fenced, so that XLA does not recompute the products in every consumer.
+    return fence(ops.pairwise_sum(fence(ops.mul(a, b)), axis))
+
+
+def cholesky(a: Pair) -> Pair:
+    """Lower Cholesky factor of each ``(..., n, n)`` matrix, from its lower triangle.
+
+    Left-looking, one column per step: ``s_i = a_ij - sum_{k<j} l_ik l_jk``
+    for the rows ``i >= j``, then ``l_jj = sqrt(s_j)`` and ``l_ij = s_i / l_jj``.
+    A matrix that is not positive definite gives NaNs, as
+    `jax.lax.linalg.cholesky` does on CPU.
+    """
+    if a.hi.size == 0:
+        return a
+    n = a.shape[-1]
+
+    def column(j: Any, out: Pair) -> Pair:
+        # Columns j and later of `out` are still zero, so the sum runs over k < j.
+        row = _at(out, (..., j, None, slice(None)))
+        s = fence(ops.sub(_at(a, (..., j)), _dot(out, row, -1)))
+        diag = fence(ops.sqrt(_at(s, (..., j, None))))
+        below = fence(ops.div(s, diag))
+        i = jnp.arange(n)
+        col = (
+            jnp.where(i > j, w, jnp.where(i == j, d, 0))
+            for w, d in zip(below, diag, strict=True)
+        )
+        return _set(out, (..., j), Pair(*col))
+
+    out = lax.fori_loop(0, n, column, P(jnp.zeros_like(a.hi)))
+    ok = jnp.all(jnp.diagonal(out.hi, 0, -2, -1) > 0, -1)[..., None, None]
+    return Pair(jnp.where(ok, out.hi, jnp.nan), jnp.where(ok, out.lo, 0))
+
+
+def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's parameters
+    a: Pair,
+    b: Pair,
+    *,
+    left_side: bool,
+    lower: bool,
+    transpose_a: bool,
+    conjugate_a: bool,
+    unit_diagonal: bool,
+) -> Pair:
+    """`jax.lax.linalg.triangular_solve` by forward or back substitution.
+
+    One row of ``x`` per step, ``x_i = (b_i - sum_k a_ik x_k) / a_ii``.
+    """
+    del conjugate_a  # real only
+    if b.hi.size == 0:
+        return b
+    if not left_side:  # x @ a = b  <=>  a^T @ x^T = b^T
+        b, transpose_a = _mT(b), not transpose_a
+    if transpose_a:
+        a, lower = _mT(a), not lower
+    n = a.shape[-1]
+    # The other triangle is not to be read: it may hold anything, NaN included.
+    off = Pair(*(jnp.tril(w, -1) if lower else jnp.triu(w, 1) for w in a))
+
+    def row(step: Any, x: Pair) -> Pair:
+        i = step if lower else n - 1 - step
+        r = _at(b, (..., i, slice(None)))
+        r = fence(ops.sub(r, _dot(_at(off, (..., i, slice(None), None)), x, -2)))
+        if not unit_diagonal:
+            r = fence(ops.div(r, _at(a, (..., i, i, None))))
+        return _set(x, (..., i, slice(None)), r)
+
+    x = lax.fori_loop(0, n, row, P(jnp.zeros_like(b.hi)))
+    return x if left_side else _mT(x)

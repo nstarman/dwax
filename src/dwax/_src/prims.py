@@ -18,12 +18,15 @@ There are few kinds of primitive:
   covers them all. Their transposes are derived by running JAX's own transpose
   of the array operation on a double-word cotangent, through quax.
 - `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
+- `Linalg`: the `jax.lax.linalg` primitives, by the algorithms in
+  `dwax._src.linalg` and JAX's own derivative rules.
 """
 
 __all__ = (
     "cast",
     "compare",
     "elementwise",
+    "linalg_bind",
     "linear",
     "matmul",
     "one_minus_square",
@@ -42,7 +45,7 @@ import numpy as np
 from jax.extend.core import Primitive
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
-from . import elementary, ops, special, transcendental
+from . import elementary, linalg, ops, special, transcendental
 from .convert import split_plain
 from .eft import two_sum
 from .fence import assert_plain, fence
@@ -902,3 +905,80 @@ def matmul(a: DW, b: DW) -> DW:
     from .kernels.config import resolve_impl  # noqa: PLC0415
 
     return Matmul(_ty(a), _ty(b), resolve_impl())(a, b)
+
+
+# ---------------------------------------------------------------------------
+# Linear algebra
+
+_LINALG: dict[Primitive, Callable[..., ops.Pair]] = {
+    jax.lax.linalg.cholesky_p: linalg.cholesky,
+    jax.lax.linalg.triangular_solve_p: linalg.triangular_solve,
+}
+
+
+def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run `fn` through quax, with each `DW` in `args` as a `DoubleWord`."""
+    from quax import quaxify  # noqa: PLC0415
+
+    from .core import DoubleWord  # noqa: PLC0415  # circular
+
+    def wrap(x: Any) -> Any:
+        return DoubleWord(x) if isinstance(x, DW) else x
+
+    def unwrap(x: Any) -> Any:
+        return x.leaf if isinstance(x, DoubleWord) else x
+
+    out = quaxify(fn)(*jax.tree.map(wrap, args))
+    return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
+
+
+class Linalg(HiPrim):
+    """A `jax.lax.linalg` primitive on `DW` operands.
+
+    The value comes from the algorithm in `linalg`. The derivatives are JAX's
+    own rules for the primitive, run on `DoubleWord`s through quax.
+    """
+
+    def __init__(
+        self, prim: Primitive, params: tuple[tuple[str, Any], ...], *avals: DWTy
+    ) -> None:
+        self.in_avals = avals
+        lo_avals = [jax.ShapeDtypeStruct(a.shape, a.dtype) for a in avals]
+        out = jax.eval_shape(lambda *xs: prim.bind(*xs, **dict(params)), *lo_avals)
+        self.out_aval = DWTy(tuple(out.shape), jnp.dtype(out.dtype))
+        self.params = {"prim": prim, "prim_params": params}
+        super().__init__()
+
+    def _bind(self, *xs: Any) -> Any:
+        return self.prim.bind(*xs, **dict(self.prim_params))
+
+    def expand(self, *args: DW) -> DW:
+        return _dw(_LINALG[self.prim](*map(_pair, args), **dict(self.prim_params)))
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        tangents = tuple(map(instantiate_zeros, tangents))
+        return _quaxed(lambda p, t: jax.jvp(self._bind, p, t), primals, tangents)
+
+    def vjp_fwd(self, nzs_in: Any, *args: Any) -> Any:
+        return _quaxed(lambda *xs: jax.vjp(self._bind, *xs), *args)
+
+    def vjp_bwd_retval(self, f_vjp: Any, g: Any) -> Any:
+        return _quaxed(lambda f, g: f(g), f_vjp, instantiate_zeros(g))
+
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        # A tangent program only solves for a tangent `b`, with `a` a value.
+        a, b = maybe_accums
+        params = dict(self.prim_params)
+        params["transpose_a"] = not params["transpose_a"]
+        b.accum(linalg_bind(self.prim, a, instantiate_zeros(out_ct), **params))
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        args = [
+            _to_leading(a, d, axis_data.size) for a, d in zip(args, dims, strict=True)
+        ]
+        return linalg_bind(self.prim, *args, **dict(self.prim_params)), DWSpec()
+
+
+def linalg_bind(prim: Primitive, *args: DW, **params: Any) -> DW:
+    """Apply a `jax.lax.linalg` primitive to `DW` operands."""
+    return Linalg(prim, _freeze(params), *map(_ty, args))(*args)

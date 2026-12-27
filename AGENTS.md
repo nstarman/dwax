@@ -69,6 +69,7 @@ the bottom up:
 | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | [eft.py](src/dwax/_src/eft.py)                                                                                                                                             | Error-free transformations: TwoSum, TwoProduct, splits. Public as `dwax.eft`                                                                                                                       |
 | [ops.py](src/dwax/_src/ops.py), [transcendental.py](src/dwax/_src/transcendental.py), [elementary.py](src/dwax/_src/elementary.py), [special.py](src/dwax/_src/special.py) | The double-word algorithms on a `Pair` of plain arrays: arithmetic, reductions, `exp`, `sin`, `atan`, `erf`, `gammaln`, ...                                                                        |
+| [linalg.py](src/dwax/_src/linalg.py)                                                                                                                                       | Cholesky factorisation and triangular solves on `Pair`s, for the `Linalg` primitive                                                                                                                |
 | [fence.py](src/dwax/_src/fence.py), [convert.py](src/dwax/_src/convert.py)                                                                                                 | The fusion fence after each operation; splitting a plain value into `(hi, lo)`                                                                                                                     |
 | [pair.py](src/dwax/_src/pair.py)                                                                                                                                           | Public functions behind the two guards (barrier in, fence out). Re-exported by [dwax/pair.py](src/dwax/pair.py)                                                                                    |
 | [hitype.py](src/dwax/_src/hitype.py), [prims.py](src/dwax/_src/prims.py)                                                                                                   | The hijax type `DWTy` (`dw32[...]` in jaxprs) and the primitives on it (`Elementwise`, `Compare`, `Linear`, `Sum`, `Matmul`, ...), each with `jvp`, `vjp` and `batch`                              |
@@ -97,9 +98,9 @@ Breaking most of these gives a wrong number, not an error.
   plain operation gives an infinity; `ops._fixup` puts the plain result back.
 - **`materialise()` raises on purpose.** A missing rule must be an error, never
   a silent rounding to `hi`. Do not make it return an array.
-- **`eft`, `ops`, `transcendental`, `elementary`, `special`, `fence`, `convert`,
-  `pair` and `kernels` must not import quax or hijax.** `dwax.pair` is the
-  fallback for when a JAX release breaks hijax;
+- **`eft`, `ops`, `transcendental`, `elementary`, `special`, `linalg`, `fence`,
+  `convert`, `pair` and `kernels` must not import quax or hijax.** `dwax.pair`
+  is the fallback for when a JAX release breaks hijax;
   `tests/test_pair.py::test_works_without_quax` checks it.
 
 ## Adding a function or primitive

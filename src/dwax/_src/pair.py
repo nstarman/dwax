@@ -24,6 +24,7 @@ __all__ = (
     "atanh",
     "cbrt",
     "ceil",
+    "cholesky",
     "cos",
     "cosh",
     "digamma",
@@ -68,6 +69,7 @@ __all__ = (
     "tan",
     "tanh",
     "to_numpy",
+    "triangular_solve",
     "where",
 )
 
@@ -82,7 +84,7 @@ import numpy as np
 from jax import lax
 from jaxtyping import ArrayLike
 
-from . import elementary, ops, special, transcendental
+from . import elementary, linalg, ops, special, transcendental
 from .convert import split_plain
 from .fence import fence
 from .kernels.config import resolve_impl
@@ -1092,3 +1094,64 @@ def matmul(a: Operand, b: Operand, /) -> Pair:
         batch = tuple(range(na - 2))
         return dot_general(a, b, (((na - 1,), (nb - 2,)), (batch, batch)))
     return dot_general(a, b, (((na - 1,), (builtins.max(nb - 2, 0),)), ((), ())))
+
+
+# ---------------------------------------------------------------------------
+# Linear algebra
+
+
+def cholesky(a: Pair, /) -> Pair:
+    """Lower Cholesky factor of a stack of symmetric matrices.
+
+    Reads the lower triangles only. A matrix that is not positive definite gives
+    NaNs.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> import numpy as np
+    >>> a = pair.from_float(np.array([[4.0, 2.0], [2.0, 10.0]]))
+    >>> pair.to_numpy(pair.cholesky(a))
+    array([[2., 0.],
+           [1., 3.]])
+
+    """
+    return _unary(linalg.cholesky, a)
+
+
+def triangular_solve(  # noqa: PLR0913  # as lax.linalg.triangular_solve
+    a: Operand,
+    b: Operand,
+    /,
+    *,
+    left_side: bool = False,
+    lower: bool = False,
+    transpose_a: bool = False,
+    unit_diagonal: bool = False,
+) -> Pair:
+    """Solve ``x @ a = b``, or ``a @ x = b`` with `left_side`, for triangular `a`.
+
+    The arguments are those of `jax.lax.linalg.triangular_solve`: matrices, or
+    stacks of them with equal batch shapes.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> import numpy as np
+    >>> a = pair.from_float(np.array([[2.0, 0.0], [1.0, 4.0]]))
+    >>> b = np.array([[1.0], [2.5]])
+    >>> pair.to_numpy(pair.triangular_solve(a, b, left_side=True, lower=True))
+    array([[0.5],
+           [0.5]])
+
+    """
+    return fence(
+        linalg.triangular_solve(
+            *_operands(a, b),
+            left_side=left_side,
+            lower=lower,
+            transpose_a=transpose_a,
+            conjugate_a=False,
+            unit_diagonal=unit_diagonal,
+        )
+    )

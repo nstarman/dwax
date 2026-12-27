@@ -45,6 +45,7 @@ __all__ = (
     "atanh",
     "cbrt",
     "ceil",
+    "cholesky",
     "cos",
     "cosh",
     "digamma",
@@ -89,6 +90,7 @@ __all__ = (
     "tan",
     "tanh",
     "to_numpy",
+    "triangular_solve",
     "where",
 )
 
@@ -105,6 +107,7 @@ from ._src.pair import (
     atanh,
     cbrt,
     ceil,
+    cholesky,
     cos,
     cosh,
     digamma,
@@ -149,5 +152,6 @@ from ._src.pair import (
     tan,
     tanh,
     to_numpy,
+    triangular_solve,
     where,
 )

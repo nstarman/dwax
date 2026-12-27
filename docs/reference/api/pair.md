@@ -129,3 +129,9 @@
 ::: dwax.pair.dot_general
 
 ::: dwax.pair.matmul
+
+## Linear algebra
+
+::: dwax.pair.cholesky
+
+::: dwax.pair.triangular_solve

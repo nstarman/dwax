@@ -590,6 +590,26 @@ def dot_general_array_dw(
 
 
 # ---------------------------------------------------------------------------
+# Linear algebra
+
+
+@quax.register(lax.linalg.cholesky_p, unwrap=DoubleWord)
+def cholesky_dw(x: DW, /, **params: Any) -> DW:
+    return prims.linalg_bind(lax.linalg.cholesky_p, x, **params)
+
+
+@quax.register(lax.linalg.triangular_solve_p)
+def triangular_solve_dw(a: Operand, b: Operand, /, **params: Any) -> DoubleWord | Array:
+    prim = lax.linalg.triangular_solve_p
+    if not (isinstance(a, DoubleWord) or isinstance(b, DoubleWord)):
+        return prim.bind(a, b, **params)
+    dtype = _dtype_of(a, b)
+    return DoubleWord(
+        prims.linalg_bind(prim, _lift(a, dtype), _lift(b, dtype), **params)
+    )
+
+
+# ---------------------------------------------------------------------------
 # Rearrangements: one generic hijax primitive
 
 
