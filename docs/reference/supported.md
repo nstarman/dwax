@@ -68,6 +68,8 @@ the type on purpose.
 0.10, `jnp.log2` divides by a rounded `ln 2`. `jnp.log10` and `jnp.deg2rad` run,
 but only at the precision of the constant they use; see
 [How to keep constants at double-word precision](../how-to/keep-constants-exact.md).
+The same holds for `jnp.linalg.norm` of a vector with an `ord` whose reciprocal
+is rounded, such as 3: JAX takes the root as a power of the rounded `1/ord`.
 
 ### Linear algebra
 
@@ -87,6 +89,11 @@ a condition number `κ`.
 
 - A matrix that is not positive definite gives a factor of NaNs, and a zero on
   the diagonal of a triangular matrix divides by zero. Neither raises.
+- Like other results near the bottom of the range, these lose `lo` to underflow:
+  for float32 components, when the entries of `A` or `b` are below about
+  `1e-25`. Scale the problem up first.
+- With float16 or bfloat16 components, `cholesky` raises a `TypeError` from JAX
+  0.12, as it does there for a plain array.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
   outside `quaxify`.
 - The loop takes one column or row at a time, not in blocks as LAPACK does, so

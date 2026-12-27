@@ -2,6 +2,7 @@
 """Dense linear algebra, against exact (Decimal) references."""
 
 import decimal
+import functools as ft
 
 import jax
 import jax.numpy as jnp
@@ -129,9 +130,8 @@ def test_cholesky_not_positive_definite_is_nan(dtype):
 @pytest.mark.parametrize("left_side", [True, False])
 @pytest.mark.parametrize("lower", [True, False])
 @pytest.mark.parametrize("transpose_a", [False, True])
-@pytest.mark.parametrize("unit_diagonal", [False, True])
-def test_triangular_solve_variants(left_side, lower, transpose_a, unit_diagonal):
-    dtype = jnp.float32
+def test_triangular_solve_variants(dtype, left_side, lower, transpose_a):
+    unit_diagonal = left_side ^ lower ^ transpose_a  # each option with and without
     rng = np.random.default_rng(5)
     n, m = 5, 3
     keep = np.tri(n, k=-int(unit_diagonal), dtype=bool)
@@ -272,6 +272,15 @@ def test_grad(dtype, remat):
     for got in both(args):
         for g, ref in zip(got, refs, strict=True):
             _assert_small(to_dec(g) - ref, abs(ref).max(), TOL[dtype])
+
+
+def test_linear_transpose(dtype):
+    # <y, a^-1 b> = <a^-T y, b>. `jax.checkpoint` on newer JAX goes this way.
+    (a, b), (_, y) = _derivative_args(dtype)
+    solve = quax.quaxify(ft.partial(jsl.solve_triangular, lower=True))
+    (got,) = jax.linear_transpose(ft.partial(solve, a), b)(y)
+    ref = _dec_solve(np.tril(to_dec(a)).T, to_dec(y), lower=False)
+    _assert_small(to_dec(got) - ref, abs(ref).max(), TOL[dtype])
 
 
 def test_second_derivative():
