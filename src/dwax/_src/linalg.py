@@ -86,13 +86,17 @@ def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's paramete
 
     One row of ``x`` per step, ``x_i = (b_i - sum_k a_ik x_k) / a_ii``.
     """
+    n = a.shape[-1]
+    if a.shape != (*b.shape[:-2], n, n) or b.shape[-2:][0 if left_side else -1] != n:
+        # JAX's shape rule leaves the sizes of the batches to its lowering.
+        msg = f"triangular_solve got incompatible shapes {a.shape} and {b.shape}."
+        raise ValueError(msg)
     if b.hi.size == 0:
         return b
     if not left_side:  # x @ a = b  <=>  a^T @ x^T = b^T
         b, transpose_a = _mT(b), not transpose_a
     if transpose_a:
         a, lower = _mT(a), not lower
-    n = a.shape[-1]
     # The other triangle is not to be read: it may hold anything, NaN included.
     off = Pair(*(jnp.tril(w, -1) if lower else jnp.triu(w, 1) for w in a))
 

@@ -90,8 +90,8 @@ a condition number `κ`.
 - A matrix that is not positive definite gives a factor of NaNs, and a zero on
   the diagonal of a triangular matrix divides by zero. Neither raises.
 - Like other results near the bottom of the range, these lose `lo` to underflow:
-  for float32 components, when the entries of `A` or `b` are below about
-  `1e-25`. Scale the problem up first.
+  for float32 components, when the entries of `A`, `b` or the solution are below
+  about `1e-24`. A pivot above about `8e37` gives a solution of 0, as in JAX.
 - With float16 or bfloat16 components, `cholesky` raises a `TypeError` from JAX
   0.12, as it does there for a plain array.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
@@ -101,10 +101,10 @@ a condition number `κ`.
 
 ### Not yet supported
 
-- The rest of `jnp.linalg` and `jax.scipy.linalg`: `solve`, `inv`, `det`, `lu`,
-  `qr`, `eigh`, `eig`, `svd`, `lstsq` and `pinv`, and so the matrix norms with
-  `ord=2`, `ord=-2` and `ord="nuc"`. For a symmetric positive definite matrix,
-  use `cholesky` and `cho_solve` instead of `solve`.
+- In `jnp.linalg` and `jax.scipy.linalg`: `solve`, `inv`, `lu`, `qr`, `eigh`,
+  `eig`, `svd`, `lstsq`, `pinv`, `det` of a matrix larger than 3 by 3, and the
+  matrix norms with `ord=2`, `ord=-2` and `ord="nuc"`. For a symmetric positive
+  definite matrix, use `cholesky` and `cho_solve` instead of `solve`.
 - Other special functions: the Bessel functions, `betainc`, `gammainc` and so
   on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
   `factorial` split `x` by its bits, so they raise too: for positive `x`, use

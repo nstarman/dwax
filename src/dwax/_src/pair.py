@@ -74,7 +74,6 @@ __all__ = (
 )
 
 import builtins
-import functools as ft
 import math
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -1147,14 +1146,12 @@ def triangular_solve(  # noqa: PLR0913  # as lax.linalg.triangular_solve
            [0.5]])
 
     """
-    params = {
-        "left_side": left_side,
-        "lower": lower,
-        "transpose_a": transpose_a,
-        "conjugate_a": False,
-        "unit_diagonal": unit_diagonal,
-    }
-    a, b = _operands(a, b)
-    solve = ft.partial(lax.linalg.triangular_solve_p.bind, **params)
-    jax.eval_shape(solve, a.hi, b.hi)  # raises for bad shapes
-    return fence(linalg.triangular_solve(a, b, **params))
+    return fence(
+        linalg.triangular_solve(
+            *_operands(a, b),
+            left_side=left_side,
+            lower=lower,
+            transpose_a=transpose_a,
+            unit_diagonal=unit_diagonal,
+        )
+    )
