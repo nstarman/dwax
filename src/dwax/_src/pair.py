@@ -74,6 +74,7 @@ __all__ = (
 )
 
 import builtins
+import functools as ft
 import math
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -1154,6 +1155,6 @@ def triangular_solve(  # noqa: PLR0913  # as lax.linalg.triangular_solve
         "unit_diagonal": unit_diagonal,
     }
     a, b = _operands(a, b)
-    prim = lax.linalg.triangular_solve_p
-    jax.eval_shape(lambda *xs: prim.bind(*xs, **params), a.hi, b.hi)  # shape errors
+    solve = ft.partial(lax.linalg.triangular_solve_p.bind, **params)
+    jax.eval_shape(solve, a.hi, b.hi)  # raises for bad shapes
     return fence(linalg.triangular_solve(a, b, **params))

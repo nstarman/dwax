@@ -37,7 +37,9 @@ def _dw(x, dtype, rng=None):
     x = np.asarray(x, np.float64)
     if rng is None or dtype == jnp.float32:  # the bits below float32's fill `lo`
         return DoubleWord.from_numpy(x, dtype)
-    tail = rng.uniform(-0.25, 0.25, x.shape) * np.spacing(np.abs(x))
+    # On Windows, the spacing of a NaN warns.
+    ulp = np.spacing(np.where(np.isfinite(x), np.abs(x), 0))
+    tail = rng.uniform(-0.25, 0.25, x.shape) * ulp
     return DoubleWord.from_parts(jnp.asarray(x), jnp.asarray(tail))
 
 
@@ -84,9 +86,10 @@ def _assert_small(residual, scale, bound):
 def test_cholesky_backward_error(dtype, n):
     # In plain float32 these fail: the smallest eigenvalue is below its rounding.
     rng = np.random.default_rng(n)
-    a = _dw(_spd(rng, (3, n, n), 1e10), dtype, rng)
+    keep = np.tri(n, dtype=bool)
+    # The upper triangle is not to be read: make it NaN.
+    a = _dw(np.where(keep, _spd(rng, (3, n, n), 1e10), np.nan), dtype, rng)
     low = to_dec(_jit(_chol)(a))
-    keep = np.tril(np.ones((n, n), bool))
     assert (low[:, ~keep] == 0).all()
     resid = np.where(keep, to_dec(a) - low @ low.mT, D(0))
     _assert_small(resid, abs(low) @ abs(low.mT), C * n * U2[dtype])
@@ -103,13 +106,6 @@ def test_cholesky_solve_ill_conditioned(dtype):
     ref_x = _dec_solve(ref_low.mT, _dec_solve(ref_low, to_dec(b)), lower=False)
     for got, ref in ((low, ref_low), (x, ref_x)):
         _assert_small(to_dec(got) - ref, abs(ref).max(), C * n * cond * U2[dtype])
-
-
-def test_cholesky_reads_the_lower_triangle(dtype):
-    a = _spd(np.random.default_rng(3), (4, 4), 10.0)
-    junk = np.where(np.triu(np.ones((4, 4)), 1) > 0, np.nan, a)
-    got, ref = (_jit(_chol)(_dw(x, dtype)) for x in (junk, a))
-    assert (to_dec(got) == to_dec(ref)).all()
 
 
 def test_cholesky_not_positive_definite_is_nan(dtype):
