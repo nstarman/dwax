@@ -88,9 +88,13 @@ def precision(
 
     - `checks`: ``"ieee"`` (default) returns ``(fl(x op y), 0)`` wherever the
       plain result is inf or NaN, and IEEE's signed zeros. ``"none"`` skips
-      those fix-ups (an ``isfinite`` and a few selects per operation): only
-      for finite inputs and results, where it is bit-identical to ``"ieee"``
-      except for the sign of exact zeros. Overflow then gives NaN, not inf.
+      those fix-ups (an ``isfinite`` and a few selects per operation), and
+      `two_prod_split`'s rescaling of tiny and huge products. Only for
+      finite inputs and results whose products stay in
+      ``[2**(2p) * smallest_normal, max / 8]`` (about ``[3e-24, 4e37]`` in
+      float32): there it is bit-identical to ``"ieee"`` except for the sign
+      of exact zeros. Below that range it is less accurate than a plain
+      product; overflow gives NaN, not inf.
     - `accuracy`: ``"accurate"`` (default) or ``"sloppy"``. Sloppy addition is
       SloppyDWPlusDW (Joldes, Muller and Popescu 2017, Algorithm 5): 11 flops
       instead of 20, but no relative error bound when ``x`` and ``y`` cancel
