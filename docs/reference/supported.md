@@ -13,7 +13,7 @@ component dtype; [Errors and warnings](errors.md) has the message.
 | Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `erfinv`, `gammaln`, `digamma`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                               |
 | Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` (exact)                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), `sort` and `argsort` (exact, ordered by both words), so `median` and `quantile`, and `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`                                                                                                                                                                   |
-| Matrices    | `jnp.linalg.cholesky`, `lax.linalg.triangular_solve`, `jax.scipy.linalg.solve_triangular`, `cho_factor` and `cho_solve` ([accuracy](#linear-algebra)), `jnp.linalg.norm` (except a matrix norm that needs singular values), `jnp.cross`, `jax.scipy.linalg.block_diag`                                                                                                                                                                                        |
+| Matrices    | `jnp.linalg.cholesky`, `lax.linalg.triangular_solve`, `jax.scipy.linalg.solve_triangular`, `cho_factor` and `cho_solve`, `lax.linalg.lu`, `jnp.linalg.solve`, `inv`, `det` and `slogdet` ([accuracy](#linear-algebra)), `jnp.linalg.norm` (except a matrix norm that needs singular values), `jnp.cross`, `jax.scipy.linalg.block_diag`                                                                                                                       |
 | Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max`, `.min` and `.apply` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min` |
 | Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                          |
 
@@ -80,6 +80,7 @@ these bounds element by element:
 | Operation        | Result                             | Bound                             |
 | ---------------- | ---------------------------------- | --------------------------------- |
 | Cholesky         | `L Lᵀ = A + E`                     | `abs(E) <= 8 n u² abs(L) abs(Lᵀ)` |
+| LU               | `P A = L U + E`                    | `abs(E) <= 8 n u² abs(L) abs(U)`  |
 | Triangular solve | `T x = b + e`, for any side of `T` | `abs(e) <= 8 n u² abs(T) abs(x)`  |
 
 The error of the factor or of a solution is larger by up to the condition number
@@ -93,21 +94,22 @@ a condition number `κ`.
   for float32 components, when the entries of `A`, `b`, the factor or the
   solution, or a product of two of them, are below about `1e-24`. A pivot above
   about `8e37` can give a solution of 0, as in JAX.
-- With float16 or bfloat16 components, `cholesky` raises a `TypeError` from JAX
-  0.12, as it does there for a plain array.
+- With float16 or bfloat16 components, `cholesky` and `lu` raise a `TypeError`
+  from JAX 0.12, as they do there for a plain array.
+- LU picks its pivots by `hi`, so they are the ones JAX picks for the `hi` words
+  alone. A singular matrix has determinant 0, and `solve` divides by zero.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
-  outside `quaxify`. The exception is `jax.scipy.linalg.solve`, whose
-  derivatives raise outside `quaxify`: use `cho_solve` there.
+  outside `quaxify`. The exceptions are `solve` and `inv`, of `jnp.linalg` and
+  `jax.scipy.linalg`, whose derivatives raise outside `quaxify`: use `lu_factor`
+  and `lu_solve`, or `cho_solve`, there.
 - The loop takes one column or row at a time, not in blocks as LAPACK does, so
   these are meant for small and medium matrices.
 
 ### Not yet supported
 
-- In `jnp.linalg` and `jax.scipy.linalg`, among others: `solve`, `inv`, `lu`,
-  `qr`, `eigh`, `eig`, `svd`, `lstsq`, `pinv`, `expm`, `det` of a matrix larger
-  than 3 by 3, `slogdet` of one larger than 2 by 2, and the matrix norms with
-  `ord=2`, `ord=-2` and `ord="nuc"`. For a symmetric positive definite matrix,
-  `jax.scipy.linalg.solve` does run with `assume_a="pos"`.
+- In `jnp.linalg` and `jax.scipy.linalg`, among others: `qr`, `eigh`, `eig`,
+  `svd`, `lstsq`, `pinv`, `expm`, and the matrix norms with `ord=2`, `ord=-2`
+  and `ord="nuc"`.
 - Other special functions: the Bessel functions, `betainc`, `gammainc` and so
   on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
   `factorial` split `x` by its bits, so they raise too: for positive `x`, use
@@ -204,7 +206,7 @@ the binary ones also take plain arrays and Python numbers as one operand.
 | `jnp.where`                                        | `where`                                |
 | `jnp.sum`                                          | `sum`                                  |
 | `@`, `jnp.matmul`, `lax.dot_general`               | `matmul`, `dot_general`                |
-| `lax.linalg.cholesky`, `triangular_solve`          | `cholesky`, `triangular_solve`         |
+| `lax.linalg.cholesky`, `lu`, `triangular_solve`    | `cholesky`, `lu`, `triangular_solve`   |
 | `DoubleWord.from_numpy`, `.to_numpy()`             | `from_float`, `to_numpy`               |
 
 Structural operations (reshape, slicing, `concatenate`, ...) have no `dwax.pair`

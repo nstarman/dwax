@@ -134,4 +134,6 @@
 
 ::: dwax.pair.cholesky
 
+::: dwax.pair.lu
+
 ::: dwax.pair.triangular_solve

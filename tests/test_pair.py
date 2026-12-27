@@ -166,6 +166,7 @@ def test_linalg_matches_doubleword(dtype):
     chol = ft.partial(jax.lax.linalg.cholesky, symmetrize_input=False)
     da, db = dwax.DoubleWord(*a), dwax.DoubleWord(*b)
     _same(jax.jit(pair.cholesky)(a), jax.jit(quax.quaxify(chol))(da))
+    _same(jax.jit(pair.lu)(a)[0], jax.jit(quax.quaxify(jax.lax.linalg.lu))(da)[0])
     options = "left_side", "lower", "transpose_a", "unit_diagonal"
     # No two options are on in the same cases, so mixing them up shows.
     for on in (options[:2], options[1:3], options[3:]):

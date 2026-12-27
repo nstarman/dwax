@@ -8,11 +8,11 @@ the graph and the compile time grow only slowly with ``n``.
 
 Inner products are double-word products summed pairwise, so the classical
 backward-error bounds (Higham, *Accuracy and Stability of Numerical Algorithms*,
-2nd ed., SIAM 2002, chapters 8 and 10) hold with the unit roundoff replaced by a
+2nd ed., SIAM 2002, chapters 8 to 10) hold with the unit roundoff replaced by a
 small multiple of ``u**2``.
 """
 
-__all__ = ("cholesky", "triangular_solve")
+__all__ = ("cholesky", "lu", "triangular_solve")
 
 from typing import Any
 
@@ -73,6 +73,44 @@ def cholesky(a: Pair) -> Pair:
     return Pair(
         jnp.where(ok, jnp.tril(out.hi), jnp.nan), jnp.where(ok, jnp.tril(out.lo), 0)
     )
+
+
+def lu(a: Pair) -> list[Any]:
+    """`jax.lax.linalg.lu`: ``a[perm] = L U`` for each ``(..., m, n)`` matrix.
+
+    Right-looking elimination: each step swaps the row with the largest ``|hi|``
+    in its column up, divides the column below by that pivot, and subtracts the
+    rank-one update. Returns ``U`` with the multipliers (``L`` without its unit
+    diagonal) below it, the pivot rows and the permutation. A zero pivot leaves
+    its column of ``L`` zero, as LAPACK does.
+    """
+    *batch, m, n = a.shape
+    rows, cols = jnp.arange(m, dtype=jnp.int32), jnp.arange(n)
+    perm = jnp.broadcast_to(rows, (*batch, m))
+    pivots = jnp.zeros((*batch, min(m, n)), jnp.int32)
+    if a.hi.size == 0:
+        return [a, pivots, perm]
+
+    def step(k: Any, carry: Any) -> Any:
+        a, pivots, perm = carry
+        size = jnp.where(rows < k, -1, jnp.abs(a.hi[..., k]))
+        pivot = jnp.argmax(size, -1, keepdims=True).astype(jnp.int32)
+        swap = jnp.where(rows == k, pivot, jnp.where(rows == pivot, k, rows))
+        a = Pair(*(jnp.take_along_axis(w, swap[..., None], -2) for w in a))
+        row, col = _at(a, (..., k, None, slice(None))), _at(a, (..., k, None))
+        below = (rows > k)[:, None] & (row.hi[..., k, None] != 0)
+        col = fence(ops.div(col, _at(row, (..., k, None))))
+        rest = fence(ops.sub(a, fence(ops.mul(col, row))))
+        a = Pair(
+            *(
+                jnp.where(below & (cols > k), r, jnp.where(below & (cols == k), c, w))
+                for r, c, w in zip(rest, col, a, strict=True)
+            )
+        )
+        perm = jnp.take_along_axis(perm, swap, -1)
+        return a, pivots.at[..., k].set(pivot[..., 0]), perm
+
+    return list(lax.fori_loop(0, min(m, n), step, (a, pivots, perm)))
 
 
 def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's parameters

@@ -72,6 +72,28 @@ def _dec_cholesky(a):
     return low
 
 
+def _dec_lu(a):
+    """Packed factors and permutation of one Decimal matrix, partial pivoting."""
+    a, perm = a.copy(), list(range(len(a)))
+    for k in range(min(a.shape)):
+        p = max(range(k, len(a)), key=lambda i: abs(a[i, k]))
+        a[[k, p]], perm[k], perm[p] = a[[p, k]], perm[p], perm[k]
+        for i in range(k + 1, len(a)):
+            a[i, k] /= a[k, k]
+            a[i, k + 1 :] -= a[i, k] * a[k, k + 1 :]
+    return a, perm
+
+
+def _dec_lu_solve(a, b):
+    """The packed factors, ``a^-1 b`` and ``det(a)``."""
+    packed, perm = _dec_lu(a)
+    n = len(a)
+    odd = sum(perm[i] > perm[j] for i in range(n) for j in range(i, n)) % 2
+    low = np.where(np.tri(n, k=-1, dtype=bool), packed, np.eye(n, dtype=int) * D(1))
+    x = _dec_solve(packed, _dec_solve(low, b[perm]), lower=False)
+    return packed, x, np.array([(-1) ** odd * np.diag(packed).prod()])
+
+
 def _assert_small(residual, scale, bound):
     """``|residual| <= bound * scale``, elementwise and exactly."""
     residual, scale = np.broadcast_arrays(residual, scale)
@@ -195,10 +217,60 @@ def test_triangular_solve_singular(dtype):
     assert not np.any(out.lo)
 
 
+@pytest.mark.parametrize("shape", [(1, 1), (3, 6, 6), (4, 6), (6, 4)])
+def test_lu_backward_error(dtype, shape):
+    rng = np.random.default_rng(sum(shape))
+    a = _dw(rng.normal(size=shape), dtype, rng)
+    packed, pivots, perm = _jit(lax.linalg.lu)(a)
+    _, ref_pivots, ref_perm = lax.linalg.lu(a.hi)
+    np.testing.assert_array_equal(pivots, ref_pivots)
+    np.testing.assert_array_equal(perm, ref_perm)
+    (*_, m, n), k = shape, min(shape[-2:])
+    dp = to_dec(packed)
+    low = np.where(np.tri(m, k, -1, dtype=bool), dp[..., :k], np.eye(m, k, dtype=int))
+    up = np.where(~np.tri(k, n, -1, dtype=bool), dp[..., :k, :], D(0))
+    pa = np.take_along_axis(to_dec(a), np.asarray(perm)[..., None], -2)
+    scale = abs(low) @ abs(up)
+    _assert_small(pa - low @ up, scale, C * k * U2[dtype])
+
+
+def test_solve_inv_det_ill_conditioned(dtype):
+    # The Hilbert matrix with its rows reversed, so that LU has to pivot.
+    n, cond = (8, 1.6e10) if dtype == jnp.float32 else (13, 1.8e18)
+    i = np.arange(n)
+    a = 1 / DoubleWord(jnp.asarray(np.add.outer(i[::-1], i) + 1, dtype))
+    b = _dw(np.ones((n, 1)), dtype)
+
+    @_jit
+    def f(a, b):
+        return jnp.linalg.solve(a, b), jnp.linalg.inv(a), jnp.linalg.det(a)
+
+    eye = np.eye(n, dtype=int) * D(1)
+    _, x, det = _dec_lu_solve(to_dec(a), to_dec(b))
+    _, inv, _ = _dec_lu_solve(to_dec(a), eye)
+    for got, ref in zip(f(a, b), (x, inv, det), strict=True):
+        _assert_small(to_dec(got) - ref, abs(ref).max(), C * n * cond * U2[dtype])
+
+
+def test_lu_singular(dtype):
+    # A zero pivot leaves its column of L zero, as in JAX, and det is 0.
+    a = np.zeros((2, 4, 4))
+    a[0, :3, :3] = [[1.0, 2.0, 3.0], [2.0, 4.0, 6.0], [1.0, 0.0, 1.0]]
+    plain = jnp.asarray(a, dtype)
+    packed, _, perm = _jit(lax.linalg.lu)(_dw(a, dtype))
+    np.testing.assert_array_equal(packed.hi, lax.linalg.lu(plain)[0])
+    np.testing.assert_array_equal(perm, lax.linalg.lu(plain)[2])
+    assert (to_dec(_jit(jnp.linalg.det)(_dw(a, dtype))) == 0).all()
+    x = _jit(jnp.linalg.solve)(_dw(a[0], dtype), _dw(np.ones(4), dtype))
+    assert not np.isfinite(x.hi).any()
+
+
 @pytest.mark.parametrize("shape", [(0, 0), (0, 3, 3), (2, 0, 0)])
 def test_empty(shape):
     a = DoubleWord(jnp.zeros(shape, jnp.float32))
     assert _jit(jnp.linalg.cholesky)(a).shape == shape
+    got = _jit(lax.linalg.lu)(a)
+    assert [x.shape for x in got] == [x.shape for x in lax.linalg.lu(a.hi)]
     for m in (0, 2):
         b = DoubleWord(jnp.zeros((*shape[:-1], m), jnp.float32))
         assert _jit(_solve_lower)(a, b).shape == b.shape
@@ -223,6 +295,12 @@ def _dec_solves(a, b):
     return low, x, _dec_solve(up, b, lower=False).T
 
 
+def _lu_solve(a, b):
+    factors = jsl.lu_factor(a)
+    return factors[0], jsl.lu_solve(factors, b), jnp.linalg.det(a)
+
+
+_CASES = {"cholesky": (_solves, _dec_solves), "lu": (_lu_solve, _dec_lu_solve)}
 _H = D(10) ** -200
 
 
@@ -235,34 +313,38 @@ def _quotient(f, args, dirs):
 def _derivative_args(dtype):
     """A matrix and a right-hand side, then a direction for each."""
     rng = np.random.default_rng(7)
-    arrays = _spd(rng, (3, 3), 10.0), *(rng.normal(size=(3, n)) for n in (2, 3, 2))
+    arrays = _spd(rng, (4, 4), 10.0), *(rng.normal(size=(4, n)) for n in (2, 4, 2))
     a, b, da, db = (_dw(x, dtype, rng) for x in arrays)
     return (a, b), (da, db)
 
 
-def test_jvp(dtype):
+@pytest.mark.parametrize("case", _CASES)
+def test_jvp(dtype, case):
+    f, dec_f = _CASES[case]
     args, dirs = _derivative_args(dtype)
 
     @jax.jit
     def both(args, dirs):
-        inside = quax.quaxify(lambda x, d: jax.jvp(_solves, x, d))(args, dirs)
-        return inside[1], jax.jvp(quax.quaxify(_solves), args, dirs)[1]
+        inside = quax.quaxify(lambda x, d: jax.jvp(f, x, d))(args, dirs)
+        return inside[1], jax.jvp(quax.quaxify(f), args, dirs)[1]
 
-    ref = _quotient(_dec_solves, [*map(to_dec, args)], [*map(to_dec, dirs)])
+    ref = _quotient(dec_f, [*map(to_dec, args)], [*map(to_dec, dirs)])
     for got in both(args, dirs):
         for g, r in zip(got, ref, strict=True):
             _assert_small(to_dec(g) - r, abs(r).max(), TOL[dtype])
 
 
 @pytest.mark.parametrize("remat", [False, True], ids=["", "checkpoint"])
-def test_grad(dtype, remat):
+@pytest.mark.parametrize("case", _CASES)
+def test_grad(dtype, case, remat):
+    f, dec_f = _CASES[case]
     args, _ = _derivative_args(dtype)
 
     def loss(*args):
-        return sum(jnp.sum(x**2) for x in _solves(*args))
+        return sum(jnp.sum(x**2) for x in f(*args))
 
     def dec_loss(*args):
-        return [sum((x**2).sum() for x in _dec_solves(*args))]
+        return [sum((x**2).sum() for x in dec_f(*args))]
 
     inner = jax.checkpoint(loss) if remat else loss
 
@@ -319,6 +401,34 @@ def test_second_derivative():
         dec_dirs,
     )
     _assert_small(to_dec(jax.jit(along)(args, dirs)) - ref, abs(ref), 10 * TOL[dtype])
+
+
+def test_solve_inv_derivatives(dtype):
+    args, dirs = _derivative_args(dtype)
+
+    def total(a, b):
+        return jnp.sum(jnp.linalg.solve(a, b)) + jnp.sum(jnp.linalg.inv(a))
+
+    def dec_total(a, b):
+        eye = np.eye(len(a), dtype=int) * D(1)
+        return [_dec_lu_solve(a, np.hstack([b, eye]))[1].sum()]
+
+    def along(args, dirs):  # the second derivative is reverse over forward
+        def slope(*args):
+            return jax.jvp(total, args, dirs)[1]
+
+        grads = [jax.grad(f, (0, 1))(*args) for f in (total, slope)]
+        return [jnp.sum(a * dirs[0]) + jnp.sum(b * dirs[1]) for a, b in grads]
+
+    dec, dec_dirs = [*map(to_dec, args)], [*map(to_dec, dirs)]
+    first = _quotient(dec_total, dec, dec_dirs)
+    second = _quotient(lambda *x: _quotient(dec_total, x, dec_dirs), dec, dec_dirs)
+    got = _jit(along)(args, dirs)
+    for g, ref in zip(got, first + second, strict=True):
+        _assert_small(to_dec(g) - ref, abs(ref), 10 * TOL[dtype])
+    # Outside `quaxify`, quax's rule for the solve subtracts tangents, which raises.
+    with pytest.raises(AttributeError, match="_sub"):
+        jax.jvp(quax.quaxify(total), args, dirs)
 
 
 def test_float32_words_under_x64():

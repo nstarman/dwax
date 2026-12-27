@@ -67,11 +67,13 @@ double-word, so memory stays bounded.
 Cholesky factorisation is left-looking: each step subtracts from one column of
 the matrix what the earlier columns of the factor contribute to it, takes a
 square root and divides. Triangular solves are forward or back substitution, one
-row of the solution per step. Both sum their inner products pairwise in
-double-word arithmetic, so the classical backward-error analysis (Higham 2002,
-chapters 8 and 10) holds with `u` replaced by a small multiple of `u²`. Both run
-as one `fori_loop` over a whole stack of matrices, so the compile time grows
-only slowly with their size.
+row of the solution per step. LU is right-looking elimination with partial
+pivoting on `hi`, and `jnp.linalg.solve`, `inv` and `det` go through it, as in
+JAX. The first two sum their inner products pairwise in double-word arithmetic.
+The classical backward-error analysis (Higham 2002, chapters 8 to 10) holds for
+all three with `u` replaced by a small multiple of `u²`. Each runs as one
+`fori_loop` over a whole stack of matrices, so the compile time grows only
+slowly with their size.
 
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the

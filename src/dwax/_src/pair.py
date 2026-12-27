@@ -49,6 +49,7 @@ __all__ = (
     "log2",
     "logistic",
     "lt",
+    "lu",
     "matmul",
     "maximum",
     "minimum",
@@ -1117,6 +1118,28 @@ def cholesky(a: Pair, /) -> Pair:
 
     """
     return _unary(linalg.cholesky, a)
+
+
+def lu(a: Pair, /) -> tuple[Pair, jax.Array, jax.Array]:
+    """LU factorisation with partial pivoting, as `jax.lax.linalg.lu`.
+
+    Returns ``U`` with the multipliers (``L`` without its unit diagonal) below
+    it, the pivot rows, and the permutation, with ``a[permutation] = L U``.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> import numpy as np
+    >>> packed, _, perm = pair.lu(pair.from_float(np.array([[1.0, 5.0], [2.0, 4.0]])))
+    >>> pair.to_numpy(packed)
+    array([[2. , 4. ],
+           [0.5, 3. ]])
+    >>> perm
+    Array([1, 0], dtype=int32)
+
+    """
+    out, pivots, permutation = linalg.lu(_operand(a, _dtype(a)))
+    return fence(out), pivots, permutation
 
 
 def triangular_solve(  # noqa: PLR0913  # as lax.linalg.triangular_solve

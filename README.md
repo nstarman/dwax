@@ -91,12 +91,13 @@ Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
 `exp`, `log` and their variants, the trigonometric and hyperbolic functions and
 their inverses, `cbrt`, `erf`, `erfinv`, `gammaln`, `%`, `floor`, `ceil`,
 `round`, `clip`, comparisons, `sort`, `sum`, `prod` and `dot_general` (so `@`,
-`jnp.dot`, `jnp.einsum`), Cholesky factorisation and triangular solves, the
-structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
-`concatenate`, `stack`), and indexed updates (`.at[].set`, `.add`, `.multiply`,
-`.max`, ...). Any other primitive raises rather than silently rounding. The same
-code lowers inside Pallas kernels (Mosaic GPU on NVIDIA, Mosaic on TPU), as far
-as the Pallas compilers support it. See
+`jnp.dot`, `jnp.einsum`), Cholesky and LU factorisation, triangular solves,
+`jnp.linalg.solve`, `inv` and `det`, the structural operations (reshape,
+transpose, broadcast, slicing, `pad`, `where`, `concatenate`, `stack`), and
+indexed updates (`.at[].set`, `.add`, `.multiply`, `.max`, ...). Any other
+primitive raises rather than silently rounding. The same code lowers inside
+Pallas kernels (Mosaic GPU on NVIDIA, Mosaic on TPU), as far as the Pallas
+compilers support it. See
 [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
 relying on it.
 

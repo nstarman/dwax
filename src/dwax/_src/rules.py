@@ -6,6 +6,9 @@ array operands to double-word (``lo = 0``), broadcasts scalars, binds the hijax
 primitive, and wraps the result back up. Importing this module registers them.
 """
 
+# One short rule per primitive: long, but flat.
+# pylint: disable=too-many-lines
+
 import importlib
 import itertools
 import math
@@ -596,6 +599,14 @@ def dot_general_array_dw(
 @quax.register(lax.linalg.cholesky_p, unwrap=DoubleWord)
 def cholesky_dw(x: DW, /, **params: Any) -> DW:
     return prims.linalg_bind(lax.linalg.cholesky_p, x, **params)
+
+
+@quax.register(lax.linalg.lu_p, unwrap=DoubleWord)
+def lu_dw(x: DW, /, **params: Any) -> list[Any]:
+    lu, pivots, perm = prims.linalg_bind(lax.linalg.lu_p, x, **params)
+    # hijax gives the integers a tangent too, and `lu_pivots_to_permutation` has no
+    # derivative rule. The derivative of `&` is zero, so that drops the tangent.
+    return [lu, pivots & pivots, perm & perm]
 
 
 @quax.register(lax.linalg.triangular_solve_p)
