@@ -180,10 +180,10 @@ hardware where float64 is missing or slow, or precision past float64.
 ## Kernels are opt-in
 
 `dwax.set_kernel_mode("pallas")` routes `dot_general` and `sum` through Pallas
-kernels. Their results are tested on CPU through Pallas's interpreter. The
-NVIDIA kernels also compile for an H100, but none of the kernels has been run or
-timed on a TPU or GPU yet, so the default `"auto"` mode uses the reference
-implementation everywhere for now.
+kernels. CI tests their results on CPU only, through Pallas's interpreter. Their
+tests have also passed on NVIDIA GPUs (A100 and H200), but the kernels are not
+tuned, and have not been run on a TPU yet. So the default `"auto"` mode uses the
+reference implementation everywhere for now.
 [How to use Pallas kernels with dwax](../how-to/use-pallas-kernels.md) covers
 turning them on, and running dwax arithmetic inside a kernel of your own.
 
