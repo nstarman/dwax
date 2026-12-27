@@ -51,8 +51,8 @@ platform, the extras install nothing. Install only one of them. Float64 does not
 work on an Apple GPU, and each plugin has
 [other limits](https://nstarman.github.io/dwax/how-to/check-a-new-backend/#known-limits-on-an-apple-gpu).
 
-`dwax` needs JAX 0.10.2 or newer and `quax` 0.5.0 or newer (for
-`quax.experimental.hijax` and `quax.register(..., unwrap=)`).
+`dwax` needs JAX 0.10.2 or newer and `quax` 0.5.1 or newer (for
+`quax.experimental.hijax`, `quax.register(..., unwrap=)` and `quax.lift`).
 
 ## Quick start
 

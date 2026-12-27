@@ -120,7 +120,8 @@ class DoubleWord(HiValue):
 
         Used by rules registered with ``quax.register(prim, unwrap=DoubleWord)``:
         a plain array becomes a double-word number (``lo = 0``, or the bits a
-        wider float carries), and scalars are broadcast.
+        wider float carries), and scalars are broadcast. `quax.lift` uses it too,
+        to start a loop carry that starts plain and becomes a `DoubleWord`.
         """
         from .rules import _lift_all  # noqa: PLC0415  (rules imports core)
 

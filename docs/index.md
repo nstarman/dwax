@@ -42,7 +42,7 @@ platform, the extras install nothing. Install only one of them. Float64 does not
 work on an Apple GPU, and each plugin has
 [other limits](how-to/check-a-new-backend.md#known-limits-on-an-apple-gpu).
 
-dwax needs JAX 0.10.2 or newer, and quax 0.5.0 or newer (from `pyproject.toml`).
+dwax needs JAX 0.10.2 or newer, and quax 0.5.1 or newer (from `pyproject.toml`).
 
 ## Quick start
 

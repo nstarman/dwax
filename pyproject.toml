@@ -26,7 +26,7 @@ dependencies = [
   "jaxtyping>=0.3.3",
   "optional-dependencies>=0.5.0",
   "plum-dispatch>=2.10",
-  "quax>=0.5.0",                  # register(..., unwrap=), hijax, loop caches keyed on leaf types
+  "quax>=0.5.1",                  # register(..., unwrap=), hijax, quax.lift for loop carries
 ]
 description = "Compensated double-word (float-float, double-double) arithmetic for JAX, via quax"
 dynamic = ["version"]
