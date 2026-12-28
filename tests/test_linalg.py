@@ -163,6 +163,10 @@ def test_triangular_solve_mixed_operands(dtype):
     ref = to_dec(_jit(_solve_lower)(DoubleWord(t), DoubleWord(b)))
     assert (to_dec(_jit(_solve_lower)(t, DoubleWord(b))) == ref).all()
     assert (to_dec(_jit(_solve_lower)(DoubleWord(t), b)) == ref).all()
+    # Two plain operands, next to a `DoubleWord`: JAX's own solve.
+    plain = ft.partial(lax.linalg.triangular_solve, left_side=True, lower=True)
+    out = _jit(lambda t, b, one: plain(t, b) * one)(t, b, DoubleWord(b / b))
+    np.testing.assert_array_equal(out.hi, plain(t, b))
 
 
 def test_triangular_solve_mixed_component_dtypes():
@@ -280,12 +284,16 @@ def test_grad(dtype, remat):
             _assert_small(to_dec(g) - ref, abs(ref).max(), TOL[dtype])
 
 
-def test_linear_transpose(dtype):
-    # <y, a^-1 b> = <a^-T y, b>. `jax.checkpoint` on newer JAX goes this way.
+def test_linear_in_b(dtype):
     (a, b), (_, y) = _derivative_args(dtype)
     solve = quax.quaxify(_solve_lower)
+    low = np.tril(to_dec(a))
+    _, tangent = jax.jvp(ft.partial(solve, a), (b,), (y,))  # `a` has no tangent
+    ref = _dec_solve(low, to_dec(y))
+    _assert_small(to_dec(tangent) - ref, abs(ref).max(), TOL[dtype])
+    # <y, a^-1 b> = <a^-T y, b>. `jax.checkpoint` on newer JAX goes this way.
     (got,) = jax.linear_transpose(ft.partial(solve, a), b)(y)
-    ref = _dec_solve(np.tril(to_dec(a)).T, to_dec(y), lower=False)
+    ref = _dec_solve(low.T, to_dec(y), lower=False)
     _assert_small(to_dec(got) - ref, abs(ref).max(), TOL[dtype])
 
 

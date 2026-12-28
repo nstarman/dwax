@@ -167,7 +167,9 @@ def test_linalg_matches_doubleword(dtype):
     da, db = dwax.DoubleWord(*a), dwax.DoubleWord(*b)
     _same(jax.jit(pair.cholesky)(a), jax.jit(quax.quaxify(chol))(da))
     options = "left_side", "lower", "transpose_a", "unit_diagonal"
-    for opts in ({}, dict.fromkeys(options, True)):
+    # No two options are on in the same cases, so mixing them up shows.
+    for on in (options[:2], options[1:3], options[3:]):
+        opts = dict.fromkeys(on, True)
         got = jax.jit(ft.partial(pair.triangular_solve, **opts))(a, b)
         solve = ft.partial(jax.lax.linalg.triangular_solve, **opts)
         _same(got, jax.jit(quax.quaxify(solve))(da, db))
