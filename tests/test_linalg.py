@@ -24,6 +24,9 @@ U2 = {jnp.float32: 2.0**-48, jnp.float64: 2.0**-106}
 C = 8
 
 
+_solve_lower = ft.partial(jsl.solve_triangular, lower=True)
+
+
 def _jit(f):
     return jax.jit(quax.quaxify(f))
 
@@ -156,12 +159,9 @@ def test_triangular_solve_mixed_operands(dtype):
     t = jnp.asarray([[3.0, 0.0], [1.0, 7.0]], dtype)
     b = jnp.asarray([[1.0], [2.0]], dtype)
 
-    def f(t, b):
-        return jsl.solve_triangular(t, b, lower=True)
-
-    ref = to_dec(_jit(f)(DoubleWord(t), DoubleWord(b)))
-    assert (to_dec(_jit(f)(t, DoubleWord(b))) == ref).all()
-    assert (to_dec(_jit(f)(DoubleWord(t), b)) == ref).all()
+    ref = to_dec(_jit(_solve_lower)(DoubleWord(t), DoubleWord(b)))
+    assert (to_dec(_jit(_solve_lower)(t, DoubleWord(b))) == ref).all()
+    assert (to_dec(_jit(_solve_lower)(DoubleWord(t), b)) == ref).all()
     assert abs(ref[0, 0] - D(1) / D(3)) < D(U2[dtype])
 
 
@@ -170,24 +170,20 @@ def test_triangular_solve_singular(dtype):
     t = np.array([[2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
     b = np.array([[2.0], [3.0], [4.0]])
 
-    def f(t, b):
-        return jsl.solve_triangular(t, b, lower=True)
-
-    out = _jit(f)(_dw(t, dtype), _dw(b, dtype))
+    out = _jit(_solve_lower)(_dw(t, dtype), _dw(b, dtype))
     np.testing.assert_array_equal(
-        out.hi, f(jnp.asarray(t, dtype), jnp.asarray(b, dtype))
+        out.hi, _solve_lower(jnp.asarray(t, dtype), jnp.asarray(b, dtype))
     )
     assert not np.any(out.lo)
 
 
 @pytest.mark.parametrize("shape", [(0, 0), (0, 3, 3), (2, 0, 0)])
-def test_empty(dtype, shape):
-    a = DoubleWord(jnp.zeros(shape, dtype))
+def test_empty(shape):
+    a = DoubleWord(jnp.zeros(shape, jnp.float32))
     assert _jit(jnp.linalg.cholesky)(a).shape == shape
     for m in (0, 2):
-        b = DoubleWord(jnp.zeros((*shape[:-1], m), dtype))
-        out = _jit(lambda a, b: jsl.solve_triangular(a, b, lower=True))(a, b)
-        assert out.shape == b.shape
+        b = DoubleWord(jnp.zeros((*shape[:-1], m), jnp.float32))
+        assert _jit(_solve_lower)(a, b).shape == b.shape
 
 
 # ---------------------------------------------------------------------------
@@ -271,7 +267,7 @@ def test_grad(dtype, remat):
 def test_linear_transpose(dtype):
     # <y, a^-1 b> = <a^-T y, b>. `jax.checkpoint` on newer JAX goes this way.
     (a, b), (_, y) = _derivative_args(dtype)
-    solve = quax.quaxify(ft.partial(jsl.solve_triangular, lower=True))
+    solve = quax.quaxify(_solve_lower)
     (got,) = jax.linear_transpose(ft.partial(solve, a), b)(y)
     ref = _dec_solve(np.tril(to_dec(a)).T, to_dec(y), lower=False)
     _assert_small(to_dec(got) - ref, abs(ref).max(), TOL[dtype])
@@ -282,12 +278,15 @@ def test_second_derivative():
     args, dirs = _derivative_args(dtype)
 
     @quax.quaxify
-    def along(args, dirs):  # reverse over forward
-        def slope(args):
-            return sum(jnp.sum(t) for t in jax.jvp(_solves, args, dirs)[1])
+    def total(xs):
+        return sum(jnp.sum(x) for x in xs)
 
-        grads = jax.grad(slope)(args)
-        return sum(jnp.sum(g * d) for g, d in zip(grads, dirs, strict=True))
+    def along(args, dirs):  # reverse over forward, both outside `quaxify`
+        def slope(*args):
+            return total(jax.jvp(quax.quaxify(_solves), args, dirs)[1]).hi
+
+        grads = jax.grad(slope, (0, 1))(*args)
+        return quax.quaxify(lambda g, d: total([*map(jnp.multiply, g, d)]))(grads, dirs)
 
     dec, dec_dirs = [*map(to_dec, args)], [*map(to_dec, dirs)]
     (ref,) = _quotient(

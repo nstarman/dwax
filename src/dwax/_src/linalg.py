@@ -90,7 +90,7 @@ def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's paramete
     One row of ``x`` per step, ``x_i = (b_i - sum_k a_ik x_k) / a_ii``.
     """
     n = a.shape[-1]
-    fits = len(b.shape) > 1 and b.shape[-2 if left_side else -1] == n
+    fits = b.ndim > 1 and b.shape[-2 if left_side else -1] == n
     if not fits or a.shape != (*b.shape[:-2], n, n):
         # JAX's shape rule leaves the sizes of the batches to its lowering.
         msg = f"triangular_solve got incompatible shapes {a.shape} and {b.shape}."

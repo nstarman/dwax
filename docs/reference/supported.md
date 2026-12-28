@@ -104,7 +104,7 @@ a condition number `κ`.
 - In `jnp.linalg` and `jax.scipy.linalg`: `solve`, `inv`, `lu`, `qr`, `eigh`,
   `eig`, `svd`, `lstsq`, `pinv`, `det` of a matrix larger than 3 by 3, and the
   matrix norms with `ord=2`, `ord=-2` and `ord="nuc"`. For a symmetric positive
-  definite matrix, use `cholesky` and `cho_solve` instead of `solve`.
+  definite matrix, `jax.scipy.linalg.solve` does run with `assume_a="pos"`.
 - Other special functions: the Bessel functions, `betainc`, `gammainc` and so
   on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
   `factorial` split `x` by its bits, so they raise too: for positive `x`, use

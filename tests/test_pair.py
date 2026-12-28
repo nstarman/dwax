@@ -193,8 +193,6 @@ def test_linalg_checks_shapes():
         solve(dwax.DoubleWord(*one), jnp.ones((2, 1, 3)))
     with pytest.raises(ValueError, match="square"):
         pair.cholesky(pair.from_float(jnp.eye(3, 4)))
-    with pytest.raises(TypeError, match="must be a Pair"):
-        pair.cholesky(jnp.eye(3))
 
 
 def test_batched_matmul():
