@@ -14,22 +14,22 @@ TwoProduct, which subtracts the rounded product back off. On x86,
 `jax.jit(lambda a, b, c: a * b + c)` disagrees with the unfused result in about
 20% of elements (23% of a million standard-normal float32 triples, JAX 0.10.2 on
 x86-64). So by default `dwax.eft.two_prod` never lets a rounded product enter an
-addition: it rounds each operand to its top `p // 2` bits with integer
-arithmetic on the bits ([`split_bits`](../reference/api/eft.md)), so both halves
-fit in `p // 2` bits and the four partial products are exact for every float
-dtype, and sums them with TwoSum. An FMA on an exact product changes nothing.
-The cost is about 24 flops, plus compares, selects and power-of-two multiplies
-for the rescaling below (counted in `dwax.eft.two_prod`'s docstring), and an
-error term rounded at most twice (the bound is in
-[Algorithms](algorithms.md#floating-point)). Operands are rescaled by powers of
-two where a partial product would otherwise overflow or flush to zero. For an
-even `p` (float32, bfloat16) the halves are truncated instead, which needs less
-rescaling: about 65 operations in all on float32 instead of about 90. The exact
-Veltkamp version, which relies on a select trick that is verified on XLA:CPU
-only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
-inside Triton or Mosaic GPU kernels, which contract multiply-adds by default.
-The choice is part of JAX's cache keys, so jitted functions re-trace when it
-changes.
+addition: it splits each operand at its top `p // 2` bits with integer
+arithmetic on the bits, so both halves fit in `p // 2` bits and the four partial
+products are exact for every float dtype, and sums them with TwoSum. float32 and
+bfloat16 truncate under the default checks; everything else rounds to nearest
+([`split_bits`](../reference/api/eft.md)). An FMA on an exact product changes
+nothing. The cost is about 24 flops (about 30 for an even `p`), plus compares,
+selects and power-of-two multiplies for the rescaling below (counted in
+`dwax.eft.two_prod_split`'s docstring), and an error term rounded at most twice
+(the bound is in [Algorithms](algorithms.md#floating-point)). Operands are
+rescaled by powers of two where a partial product would otherwise overflow or
+flush to zero. Truncation needs less rescaling: about 65 operations in all on
+float32 instead of about 90. The exact Veltkamp version, which relies on a
+select trick that is verified on XLA:CPU only, is an opt-in:
+`dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it inside Triton or
+Mosaic GPU kernels, which contract multiply-adds by default. The choice is part
+of JAX's cache keys, so jitted functions re-trace when it changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
@@ -167,8 +167,8 @@ had a rule; the precision was lost before dwax saw the constant.
 A double-word operation is tens of component operations. Counting the
 floating-point additions, multiplications, divisions and square roots in each
 operation's jaxpr, with the default TwoProduct, an addition is 21, a
-multiplication 44, a square root 65 and a division 161, plus comparisons and bit
-operations.
+multiplication about 40, a square root about 60 and a division about 150, plus
+comparisons and bit operations.
 
 Measured on XLA:CPU with float32 components against native float64, on arrays of
 a million elements, an elementwise addition or multiplication was 2 to 2.5×

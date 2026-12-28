@@ -12,13 +12,14 @@ All arithmetic is built from three error-free transformations in
 - **TwoSum** (Knuth): `s = fl(a + b)` and its exact error, in 6 operations.
 - **FastTwoSum** (Dekker): the same in 3 operations, when `|a| >= |b|`.
 - **TwoProduct**, by default from Dekker's exact partial products: each operand
-  is rounded, with integer arithmetic on its bits, to its top `p // 2`
-  significand bits, so both halves fit in `p // 2` bits and the four partial
-  products are exact; TwoSum adds them and a final FastTwoSum normalises the
-  pair. No rounded product ever enters an addition, so no compiler's FMA
-  contraction can change it (see [the sharp bits](sharp-bits.md)). `p + e` is
-  `a * b` to `2**(1 - 2p)`. The classic Dekker–Veltkamp TwoProduct, exact but
-  dependent on the compiler not contracting, is an opt-in.
+  is split, with integer arithmetic on its bits, into its top `p // 2`
+  significand bits and the rest (float32 and bfloat16 truncate, the other dtypes
+  and `checks="none"` round to nearest), so the four partial products of the
+  halves are exact; TwoSum adds them and a final FastTwoSum normalises the pair.
+  No rounded product ever enters an addition, so no compiler's FMA contraction
+  can change it (see [the sharp bits](sharp-bits.md)). `p + e` is `a * b` to
+  `2**(1 - 2p)`. The classic Dekker–Veltkamp TwoProduct, exact but dependent on
+  the compiler not contracting, is an opt-in.
 
 Addition and multiplication are the "accurate" double-word algorithms of Joldes,
 Muller and Popescu (2017), with relative error bounds of about `3u²` and `7u²`

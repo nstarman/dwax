@@ -197,6 +197,12 @@ def test_split_bits(any_dtype):
     assert max(_sig_bits(v) for v in _frac(low) if v) <= keep
 
 
+def test_two_prod_split_rejects_8_bit_dtypes():
+    x = jnp.ones(2, jnp.float8_e4m3fn)  # even precision, but split_bits has no rule
+    with pytest.raises(TypeError, match="split_bits does not support"):
+        two_prod_split(x, x)
+
+
 def test_split_bits_near_max_does_not_overflow():
     big = jnp.asarray(jnp.finfo(jnp.float32).max)
     h, low = split_bits(big)
@@ -289,7 +295,8 @@ def test_two_prod_split_even_precision_is_exact(dtype, jit):
     p, e = (jax.jit(two_prod_split) if jit else two_prod_split)(a, b)
     a64, b64 = np.asarray(a, np.float64), np.asarray(b, np.float64)
     ab = a64 * b64  # exact: at most 2 * 24 bits
-    ok = np.abs(ab) >= float(jnp.finfo(dtype).smallest_normal) * 2.0**48
+    fi = jnp.finfo(dtype)
+    ok = np.abs(ab) >= float(fi.smallest_normal) * 2.0 ** (2 * (fi.nmant + 1))
     np.testing.assert_array_equal(np.asarray(p)[ok], np.asarray(a * b)[ok])
     got = np.asarray(p, np.float64) - ab + np.asarray(e, np.float64)
     assert np.all(got[ok] == 0)
@@ -297,7 +304,7 @@ def test_two_prod_split_even_precision_is_exact(dtype, jit):
 
 @pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
 def test_two_prod_split_keeps_the_error_term_next_to_overflow(jit):
-    # ah*bl + al*bh rounds up here, so that ah*bh plus it would be inf.
+    # ah*bl + al*bh rounds up here: ah*bh plus it is max, and al*bl on top is inf.
     a = jnp.float32(float.fromhex("0x1.0036480000000p+63"))
     b = jnp.float32(float.fromhex("0x1.ff93860000000p+64"))
     f = jax.jit(two_prod_split) if jit else two_prod_split
