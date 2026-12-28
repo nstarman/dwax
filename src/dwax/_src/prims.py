@@ -380,7 +380,13 @@ class Elementwise(HiPrim):
         super().__init__()
 
     def expand(self, *args: DW) -> DW:
-        hi, lo = _expansion(self.op, self.n)(*((a.hi, a.lo) for a in args))
+        parts = [(a.hi, a.lo) for a in args]
+        fn = _expansion(self.op, self.n)
+        # Eagerly, run op by op as `dwax.pair` does: compiled as one function,
+        # XLA would round the same operation differently.
+        if not any(isinstance(x, jax.core.Tracer) for p in parts for x in p):
+            fn = fn.__wrapped__
+        hi, lo = fn(*parts)
         return DW(hi, lo)
 
     def _tangent(  # noqa: C901, PLR0911, PLR0912, PLR0915  # one branch per op
