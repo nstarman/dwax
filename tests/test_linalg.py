@@ -477,6 +477,21 @@ def test_vmap(dtype):
     assert (half[0] == ref[0]).all()
 
 
+@pytest.mark.parametrize("f", [lax.linalg.lu], ids=["lu"])
+def test_vmap_several_outputs(f):
+    rng = np.random.default_rng(11)
+    a = _dw(_spd(rng, (4, 3, 3), 10.0), jnp.float32, rng)
+    several = quax.quaxify(lambda a: list(f(a)))
+    stacked = jax.jit(several)(a)
+    axes = [dwax.MAPPED if isinstance(x, DoubleWord) else 0 for x in stacked]
+    one = jax.vmap(several, in_axes=dwax.MAPPED, out_axes=axes, axis_size=4)
+    for got, ref in zip(jax.jit(one)(a), stacked, strict=True):
+        if isinstance(ref, DoubleWord):
+            np.testing.assert_array_equal(got.lo, ref.lo)
+            got, ref = got.hi, ref.hi  # noqa: PLW2901
+        np.testing.assert_array_equal(got, ref)
+
+
 # ---------------------------------------------------------------------------
 # Functions that need no rule of their own
 
