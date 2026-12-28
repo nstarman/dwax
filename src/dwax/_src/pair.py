@@ -1116,7 +1116,6 @@ def cholesky(a: Pair, /) -> Pair:
            [1., 3.]])
 
     """
-    jax.eval_shape(lax.linalg.cholesky_p.bind, a.hi)  # raises for a bad shape
     return _unary(linalg.cholesky, a)
 
 

@@ -70,7 +70,7 @@ Triangular solves are forward or back substitution, one row of the solution per
 step. Both sum their inner products pairwise in double-word arithmetic, so the
 classical backward-error analysis (Higham 2002, chapters 8 and 10) holds with
 `u` replaced by a small multiple of `u²`. Both run as one `fori_loop` over a
-whole stack of matrices, so the compile time hardly depends on their size.
+whole stack of matrices, so the compile time grows only slowly with their size.
 
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the

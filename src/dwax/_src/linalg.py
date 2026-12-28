@@ -4,7 +4,7 @@
 The implementations (the ``expand`` rules) behind `dwax._src.prims.Linalg`;
 nothing here knows about hijax or quax. Each works on a stack of matrices,
 ``(..., n, n)``, with a `jax.lax.fori_loop` over the ``n`` columns (or rows), so
-the graph and the compile time hardly grow with ``n``.
+the graph and the compile time grow only slowly with ``n``.
 
 Inner products are double-word products summed pairwise, so the classical
 backward-error bounds (Higham, *Accuracy and Stability of Numerical Algorithms*,
@@ -52,9 +52,12 @@ def cholesky(a: Pair) -> Pair:
     A matrix that is not positive definite gives NaNs, as
     `jax.lax.linalg.cholesky` does on CPU.
     """
+    n = a.shape[-1]
+    if a.shape[-2:] != (n, n):
+        msg = f"cholesky needs square matrices, got shape {a.shape}."
+        raise ValueError(msg)
     if a.hi.size == 0:
         return a
-    n = a.shape[-1]
 
     def column(j: Any, out: Pair) -> Pair:
         # Columns j and later of `out` are still zero, so the sum runs over k < j.
@@ -87,7 +90,8 @@ def triangular_solve(  # noqa: PLR0913  # lax.linalg.triangular_solve's paramete
     One row of ``x`` per step, ``x_i = (b_i - sum_k a_ik x_k) / a_ii``.
     """
     n = a.shape[-1]
-    if a.shape != (*b.shape[:-2], n, n) or b.shape[-2:][0 if left_side else -1] != n:
+    fits = len(b.shape) > 1 and b.shape[-2 if left_side else -1] == n
+    if not fits or a.shape != (*b.shape[:-2], n, n):
         # JAX's shape rule leaves the sizes of the batches to its lowering.
         msg = f"triangular_solve got incompatible shapes {a.shape} and {b.shape}."
         raise ValueError(msg)

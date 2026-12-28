@@ -109,6 +109,22 @@ def _to_leading(x: Any, dim: Any, size: int) -> Any:
     return jnp.moveaxis(x, dim, 0)
 
 
+def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run `fn` through quax, with each `DW` in `args` as a `DoubleWord`."""
+    from quax import quaxify  # noqa: PLC0415
+
+    from .core import DoubleWord  # noqa: PLC0415  # circular
+
+    def wrap(x: Any) -> Any:
+        return DoubleWord(x) if isinstance(x, DW) else x
+
+    def unwrap(x: Any) -> Any:
+        return x.leaf if isinstance(x, DoubleWord) else x
+
+    out = quaxify(fn)(*jax.tree.map(wrap, args))
+    return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
+
+
 class _LinearPrim(HiPrim):
     """A primitive that is linear in all its differentiable inputs.
 
@@ -728,10 +744,6 @@ class Linear(_LinearPrim):
         # the double-word cotangent through quax: its reshapes, pads and
         # reductions dispatch back to `Linear` and `Sum`, so the transpose is
         # itself double-word (a broadcast's transpose is a compensated sum).
-        from quax import quaxify  # noqa: PLC0415
-
-        from .core import DoubleWord  # noqa: PLC0415  # circular
-
         mask = self.dw_mask
         dw_avals = [a for a, m in zip(self.in_avals, mask, strict=True) if m]
 
@@ -747,10 +759,9 @@ class Linear(_LinearPrim):
 
         zeros = [jnp.zeros(a.shape, _presented(a.dtype)) for a in dw_avals]
         _, f_vjp = jax.vjp(f, *zeros)
-        cts = quaxify(f_vjp)(DoubleWord(instantiate_zeros(g)))
-        cts_it = iter(cts)
+        cts = iter(_quaxed(f_vjp, instantiate_zeros(g)))
         return tuple(
-            next(cts_it).leaf if m else _zero_like(a)
+            next(cts) if m else _zero_like(a)
             for a, m in zip(self.in_avals, mask, strict=True)
         )
 
@@ -914,22 +925,6 @@ _LINALG: dict[Primitive, Callable[..., ops.Pair]] = {
     jax.lax.linalg.cholesky_p: linalg.cholesky,
     jax.lax.linalg.triangular_solve_p: linalg.triangular_solve,
 }
-
-
-def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
-    """Run `fn` through quax, with each `DW` in `args` as a `DoubleWord`."""
-    from quax import quaxify  # noqa: PLC0415
-
-    from .core import DoubleWord  # noqa: PLC0415  # circular
-
-    def wrap(x: Any) -> Any:
-        return DoubleWord(x) if isinstance(x, DW) else x
-
-    def unwrap(x: Any) -> Any:
-        return x.leaf if isinstance(x, DoubleWord) else x
-
-    out = quaxify(fn)(*jax.tree.map(wrap, args))
-    return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
 
 
 class Linalg(HiPrim):

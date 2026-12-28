@@ -37,9 +37,7 @@ def _dw(x, dtype, rng=None):
     x = np.asarray(x, np.float64)
     if rng is None or dtype == jnp.float32:  # the bits below float32's fill `lo`
         return DoubleWord.from_numpy(x, dtype)
-    # On Windows, the spacing of a NaN warns.
-    ulp = np.spacing(np.where(np.isfinite(x), np.abs(x), 0))
-    tail = rng.uniform(-0.25, 0.25, x.shape) * ulp
+    tail = x * rng.uniform(-1, 1, x.shape) * 2.0**-54
     return DoubleWord.from_parts(jnp.asarray(x), jnp.asarray(tail))
 
 

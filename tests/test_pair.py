@@ -184,7 +184,8 @@ def test_linalg_matches_doubleword(dtype):
 def test_linalg_checks_shapes():
     # Without the checks, some of these broadcast and give a wrong answer.
     a, one = pair.from_float(jnp.eye(3)), pair.from_float(jnp.ones((1, 3, 3)))
-    for a_, shape in ((a, (1, 3)), (a, (2, 3, 1)), (one, (3, 3)), (one, (2, 3, 1))):
+    bad = (a, (1, 3)), (a, (3,)), (a, (2, 3, 1)), (one, (3, 3)), (one, (2, 3, 1))
+    for a_, shape in bad:
         with pytest.raises(ValueError, match="triangular_solve got"):
             pair.triangular_solve(a_, jnp.ones(shape), left_side=True)
     solve = jax.jit(quax.quaxify(jax.lax.linalg.triangular_solve))
@@ -192,6 +193,8 @@ def test_linalg_checks_shapes():
         solve(dwax.DoubleWord(*one), jnp.ones((2, 1, 3)))
     with pytest.raises(ValueError, match="square"):
         pair.cholesky(pair.from_float(jnp.eye(3, 4)))
+    with pytest.raises(TypeError, match="must be a Pair"):
+        pair.cholesky(jnp.eye(3))
 
 
 def test_batched_matmul():
