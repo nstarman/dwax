@@ -43,7 +43,6 @@ __all__ = (
 )
 
 import functools
-import inspect
 from collections.abc import Callable, Sequence
 from typing import Any
 
@@ -383,12 +382,18 @@ class Elementwise(HiPrim):
 
     def expand(self, *args: DW) -> DW:
         parts = [(a.hi, a.lo) for a in args]
-        fn = _expansion(self.op, self.n)
         # Eagerly, run op by op as `dwax.pair` does: compiled as one function,
-        # XLA would round the same operation differently.
-        if not any(isinstance(x, Tracer) for p in parts for x in p):
-            fn = inspect.unwrap(fn)
-        hi, lo = fn(*parts)
+        # XLA would round the same operation differently. Only a Python `int`
+        # exponent can key the reuse (`lax.integer_pow` also passes on arrays
+        # and floats), and under the NaN and inf checks a jitted function would
+        # change the error raised, so those are not reused either.
+        traced = any(isinstance(x, Tracer) for p in parts for x in p)
+        # pylint: disable-next=no-member
+        debug = jax.config.jax_debug_nans or jax.config.jax_debug_infs  # type: ignore[attr-defined]
+        if traced and isinstance(self.n, int) and not debug:
+            hi, lo = _expansion(self.op, self.n)(*parts)
+        else:
+            hi, lo = _arithmetic(self.op, self.n, *parts)
         return DW(hi, lo)
 
     def _tangent(  # noqa: C901, PLR0911, PLR0912, PLR0915  # one branch per op
@@ -592,10 +597,22 @@ def one_minus_square(x: DW) -> DW:
     return mul(sub(one, x), add(one, x))
 
 
+def _arithmetic(op: str, n: Any, *parts: tuple[Any, Any]) -> tuple[Any, Any]:
+    """Run ``Elementwise(op, n)`` on ``(hi, lo)`` pairs."""
+    pairs = [_pair(DW(*p)) for p in parts]
+    if op in _BINARY:
+        out = _BINARY[op](*pairs)
+    elif op == "ipow":
+        out = ops.integer_pow(pairs[0], n)
+    else:
+        out = _UNARY[op](pairs[0])
+    return tuple(fence(out))
+
+
 # Bounded: ``ipow`` takes any Python integer.
 @functools.lru_cache(maxsize=256)
 def _expansion(op: str, n: int) -> Callable[..., tuple[Any, Any]]:
-    """Return the arithmetic of ``Elementwise(op, n)`` on pairs, jitted.
+    """Return `_arithmetic` for one operation, jitted.
 
     `jax.jit` keeps one trace per operand shape and dtype and per
     `dwax.precision` setting, and every later use of the same operation reuses
@@ -604,14 +621,7 @@ def _expansion(op: str, n: int) -> Callable[..., tuple[Any, Any]]:
     """
 
     def dwax_elementwise(*parts: tuple[Any, Any]) -> tuple[Any, Any]:
-        pairs = [_pair(DW(*p)) for p in parts]
-        if op in _BINARY:
-            out = _BINARY[op](*pairs)
-        elif op == "ipow":
-            out = ops.integer_pow(pairs[0], n)
-        else:
-            out = _UNARY[op](pairs[0])
-        return tuple(fence(out))
+        return _arithmetic(op, n, *parts)
 
     return jax.jit(dwax_elementwise)
 

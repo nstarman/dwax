@@ -7,6 +7,7 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import quax
+from jax import lax
 
 import dwax
 from dwax import DoubleWord
@@ -174,3 +175,31 @@ def test_cached_operations_follow_the_precision_settings(setting):
     with dwax.precision(**setting):
         assert lower() != before
     assert lower() == before
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize(
+    ("exponent", "expected"), [(lambda: np.array(3), 3.375), (lambda: 0.0, 1.0)]
+)
+def test_integer_pow_takes_an_exponent_that_is_no_int(exponent, expected, jit):
+    # A new exponent for each call: `ops.integer_pow` halves an array in place.
+    f = quax.quaxify(lambda a: lax.integer_pow(a, exponent()))
+    out = (jax.jit(f) if jit else f)(DoubleWord.from_(jnp.float32(1.5)))
+    assert float(out.hi) == expected
+
+
+def test_a_plain_eager_call_runs_op_by_op():
+    # As `dwax.pair` does: compiled as one function, `sin` rounds differently.
+    x = DoubleWord.from_(jnp.linspace(0.1, 3.0, 64, dtype=jnp.float32))
+    x = quax.quaxify(lambda a: a / 3)(x)
+    out = quax.quaxify(jnp.sin)(x)
+    assert jnp.array_equal(out.lo, dwax.pair.sin(dwax.pair.Pair(x.hi, x.lo)).lo)
+
+
+def test_debug_nans_raises_the_usual_error_under_checkpoint():
+    def f(h):
+        a = DoubleWord(h, jnp.zeros_like(h))
+        return quax.quaxify(lambda a: jnp.sum(jnp.sqrt(a - 2)))(a).hi
+
+    with jax.debug_nans(True), pytest.raises(FloatingPointError):
+        jax.checkpoint(f)(jnp.array([1.0, 4.0], jnp.float32))
