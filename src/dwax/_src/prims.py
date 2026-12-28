@@ -43,12 +43,14 @@ __all__ = (
 )
 
 import functools
+import inspect
 from collections.abc import Callable, Sequence
 from typing import Any
 
 import jax
 import jax.numpy as jnp
 import numpy as np
+from jax.core import Tracer
 from jax.extend.core import Primitive
 from jax.interpreters import ad
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
@@ -384,8 +386,8 @@ class Elementwise(HiPrim):
         fn = _expansion(self.op, self.n)
         # Eagerly, run op by op as `dwax.pair` does: compiled as one function,
         # XLA would round the same operation differently.
-        if not any(isinstance(x, jax.core.Tracer) for p in parts for x in p):
-            fn = fn.__wrapped__
+        if not any(isinstance(x, Tracer) for p in parts for x in p):
+            fn = inspect.unwrap(fn)
         hi, lo = fn(*parts)
         return DW(hi, lo)
 
