@@ -95,7 +95,8 @@ their inverses, `cbrt`, `erf`, `erfinv`, `gammaln`, `%`, `floor`, `ceil`,
 structural operations (reshape, transpose, broadcast, slicing, `pad`, `where`,
 `concatenate`, `stack`), and indexed updates (`.at[].set`, `.add`, `.multiply`,
 `.max`, ...). Any other primitive raises rather than silently rounding. The same
-code lowers inside Pallas kernels (Mosaic GPU on NVIDIA, Mosaic on TPU). See
+code lowers inside Pallas kernels (Mosaic GPU on NVIDIA, Mosaic on TPU), as far
+as the Pallas compilers support it. See
 [the sharp bits](https://nstarman.github.io/dwax/explanation/sharp-bits/) before
 relying on it.
 
