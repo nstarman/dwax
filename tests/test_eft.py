@@ -293,3 +293,14 @@ def test_two_prod_split_even_precision_is_exact(dtype, jit):
     np.testing.assert_array_equal(np.asarray(p)[ok], np.asarray(a * b)[ok])
     got = np.asarray(p, np.float64) - ab + np.asarray(e, np.float64)
     assert np.all(got[ok] == 0)
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_two_prod_split_keeps_the_error_term_next_to_overflow(jit):
+    # ah*bl + al*bh rounds up here, so that ah*bh plus it would be inf.
+    a = jnp.float32(float.fromhex("0x1.0036480000000p+63"))
+    b = jnp.float32(float.fromhex("0x1.ff93860000000p+64"))
+    f = jax.jit(two_prod_split) if jit else two_prod_split
+    for x, y in ((a, b), (-a, b), (b, -a)):
+        p, e = f(x, y)
+        assert np.float64(p) + np.float64(e) == np.float64(x) * np.float64(y)

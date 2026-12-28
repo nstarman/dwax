@@ -243,8 +243,8 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     multiply into an add cannot change the result. The pair is normalised
     (``p == fl(p + e)``) and accurate rather than exact: ``e`` carries two
     roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. About 24 flops, plus
-    about 25 compares, selects and power-of-two multiplies for the rescaling
-    below. This is the default.
+    compares, selects and power-of-two multiplies for the rescaling below (about
+    25 of them for odd ``p``). This is the default.
 
     Operands are scaled by powers of two, exactly, where flush-to-zero or
     overflow would otherwise reach a partial product: an input too small for
@@ -262,9 +262,10 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
 
     The rescaling above is for odd ``p`` (float16, float64). For an even ``p``
     (float32, bfloat16) the halves are truncated instead of rounded: no half
-    then exceeds its operand, so products near the top of the range need no
-    rescaling, and one scaling rule covers the bottom. That path costs about 55
-    operations instead of about 75, for the same results.
+    then exceeds its operand, so only a product within a factor 2 of the largest
+    finite value is scaled (the larger operand halved), and one rule covers the
+    bottom. On float32 that path costs about 65 operations instead of about 90,
+    for the same results. ``checks="none"`` keeps the rounded split.
 
     Examples
     --------
@@ -340,11 +341,12 @@ def _two_prod_split_even(a: Array, b: Array) -> tuple[Array, Array]:
     """`two_prod_split` for an even significand precision ``p`` (float32, bfloat16).
 
     Truncating splits keep every half at most its operand in magnitude, and of
-    its operand's sign, so no partial product, nor their sum, exceeds
-    ``|a b|``: products near the top of the range need no rescaling. Below,
-    one rule covers both a tiny operand and a tiny product: the smaller operand
-    is scaled up by ``2**k``, and either the larger one down (a tiny operand,
-    the product unchanged) or the result back down (a tiny product).
+    its operand's sign, so no partial product exceeds ``|a b|``. Their rounded
+    sum can pass it by an ulp, so a product of at least half the largest finite
+    value is computed with the larger operand halved. Below, one rule covers
+    both a tiny operand and a tiny product: the smaller operand is scaled up by
+    ``2**k``, and either the larger one down (a tiny operand, the product
+    unchanged) or the result back down (a tiny product).
     """
     fi = jnp.finfo(a.dtype)
     k = 2 * (fi.nmant + 1)
@@ -355,9 +357,13 @@ def _two_prod_split_even(a: Array, b: Array) -> tuple[Array, Array]:
     aa, ab = jnp.abs(a), jnp.abs(b)
     q = jnp.abs(naive)
     tiny = q < thr
+    # A product this large has no operand small enough to need scaling.
+    big = q >= jnp.asarray(float(fi.max) / 2, a.dtype)
+    half, two = jnp.asarray(0.5, a.dtype), jnp.asarray(2.0, a.dtype)
     need = jnp.minimum(jnp.minimum(aa, ab), q) < thr
     f_small = jnp.where(need, up, one)
-    f_large = jnp.where(need & (tiny ^ True), down, one)  # not `~`: see above
+    # `^ True`, not `~`: Mosaic GPU cannot lower it on booleans.
+    f_large = jnp.where(big, half, jnp.where(need & (tiny ^ True), down, one))
     a_small = aa <= ab
     ah, al = _split_trunc(a * jnp.where(a_small, f_small, f_large))
     bh, bl = _split_trunc(b * jnp.where(a_small, f_large, f_small))
@@ -369,7 +375,7 @@ def _two_prod_split_even(a: Array, b: Array) -> tuple[Array, Array]:
     t, t_err = two_sum(pe, al * bl)
     p, r = fast_two_sum(p, t)
     p, e = fast_two_sum(p, r + (t_err + me))
-    post = jnp.where(tiny, down, one)
+    post = jnp.where(tiny, down, jnp.where(big, two, one))
     p, e = p * post, e * post
     ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
     return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))

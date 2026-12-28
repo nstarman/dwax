@@ -18,18 +18,18 @@ addition: it rounds each operand to its top `p // 2` bits with integer
 arithmetic on the bits ([`split_bits`](../reference/api/eft.md)), so both halves
 fit in `p // 2` bits and the four partial products are exact for every float
 dtype, and sums them with TwoSum. An FMA on an exact product changes nothing.
-The cost is about 24 flops, plus about 25 compares, selects and power-of-two
-multiplies for the rescaling below (counted in `dwax.eft.two_prod`'s docstring)
-and an error term rounded at most twice (the bound is in
+The cost is about 24 flops, plus compares, selects and power-of-two multiplies
+for the rescaling below (counted in `dwax.eft.two_prod`'s docstring), and an
+error term rounded at most twice (the bound is in
 [Algorithms](algorithms.md#floating-point)). Operands are rescaled by powers of
 two where a partial product would otherwise overflow or flush to zero. For an
-even `p` (float32, bfloat16) the halves are truncated instead, which needs no
-overflow rescaling, for about 55 operations in all instead of about 75. The
-exact Veltkamp version, which relies on a select trick that is verified on
-XLA:CPU only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do
-not use it inside Triton or Mosaic GPU kernels, which contract multiply-adds by
-default. The choice is part of JAX's cache keys, so jitted functions re-trace
-when it changes.
+even `p` (float32, bfloat16) the halves are truncated instead, which needs less
+rescaling: about 65 operations in all on float32 instead of about 90. The exact
+Veltkamp version, which relies on a select trick that is verified on XLA:CPU
+only, is an opt-in: `dwax.eft.set_two_prod_algorithm("veltkamp")`. Do not use it
+inside Triton or Mosaic GPU kernels, which contract multiply-adds by default.
+The choice is part of JAX's cache keys, so jitted functions re-trace when it
+changes.
 
 **Constant folding.** XLA's algebraic simplifier rewrites `(x + c) - c` to `x`
 when `c` is a constant, which zeroes TwoSum's error term: `u / (1 + u)` lost
