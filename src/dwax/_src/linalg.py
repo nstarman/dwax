@@ -61,7 +61,7 @@ def cholesky(a: Pair) -> Pair:
 
     def column(j: Any, out: Pair) -> Pair:
         # Columns j and later of `out` are still zero, so the sum runs over k < j.
-        # What lands above the diagonal is never read, and dropped at the end.
+        # What lands above the diagonal stays there, and is dropped at the end.
         row = _at(out, (..., j, None, slice(None)))
         s = fence(ops.sub(_at(a, (..., j)), _dot(out, row, -1)))
         diag = fence(ops.sqrt(_at(s, (..., j, None))))

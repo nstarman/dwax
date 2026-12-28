@@ -113,9 +113,9 @@ Leave these alone, because CI covers them:
 
 ## The pair layer
 
-- `eft`, `ops`, `transcendental`, `fence`, `convert`, `pair` and `kernels` must
-  not import quax or hijax, even inside a function. `dwax.pair` has to work
-  without them.
+- `eft`, `ops`, `transcendental`, `linalg`, `fence`, `convert`, `pair` and
+  `kernels` must not import quax or hijax, even inside a function. `dwax.pair`
+  has to work without them.
 - A new `DoubleWord` function normally gets a `dwax.pair` one with the same
   bits, in `__all__` of both `_src/pair.py` and `pair.py`, on the API page, and
   in the comparison lists of `tests/test_pair.py`.

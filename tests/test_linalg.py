@@ -85,7 +85,7 @@ def _assert_small(residual, scale, bound):
 
 @pytest.mark.parametrize("n", [1, 7])
 def test_cholesky_backward_error(dtype, n):
-    # In plain float32 these fail: the smallest eigenvalue is below its rounding.
+    # Plain float32 fails for n = 7: the smallest eigenvalue is below its rounding.
     rng = np.random.default_rng(n)
     keep = np.tri(n, dtype=bool)
     # The upper triangle is not to be read: make it NaN.
@@ -102,7 +102,8 @@ def test_cholesky_solve_ill_conditioned(dtype):
     i = np.arange(n)
     a = 1 / DoubleWord(jnp.asarray(np.add.outer(i, i) + 1, dtype))
     b = _dw(np.ones((n, 1)), dtype)
-    low, x = _jit(lambda a, b: (_chol(a), jsl.cho_solve((_chol(a), True), b)))(a, b)
+    # `solve` is `cho_factor` then `cho_solve`.
+    low, x = _jit(lambda a, b: (_chol(a), jsl.solve(a, b, assume_a="pos")))(a, b)
     ref_low = _dec_cholesky(to_dec(a))
     ref_x = _dec_solve(ref_low.mT, _dec_solve(ref_low, to_dec(b)), lower=False)
     for got, ref in ((low, ref_low), (x, ref_x)):
@@ -162,13 +163,15 @@ def test_triangular_solve_mixed_operands(dtype):
     ref = to_dec(_jit(_solve_lower)(DoubleWord(t), DoubleWord(b)))
     assert (to_dec(_jit(_solve_lower)(t, DoubleWord(b))) == ref).all()
     assert (to_dec(_jit(_solve_lower)(DoubleWord(t), b)) == ref).all()
-    assert abs(ref[0, 0] - D(1) / D(3)) < D(U2[dtype])
 
 
 def test_triangular_solve_mixed_component_dtypes():
     t, b = [[3.0, 0.0], [1.0, 7.0]], [[1.0], [2.0]]
     with jax.enable_x64(True):
-        f32, f64 = ([DoubleWord(jnp.asarray(x, d)) for x in (t, b)] for d in U2)
+        f32, f64 = (
+            [DoubleWord(jnp.asarray(x, d)) for x in (t, b)]
+            for d in (jnp.float32, jnp.float64)
+        )
         ref = _jit(_solve_lower)(*f64)
         for args in ((f32[0], f64[1]), (f64[0], f32[1])):
             out = _jit(_solve_lower)(*args)

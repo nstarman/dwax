@@ -130,8 +130,9 @@ shown in angle brackets, as `<mode>`.
     `DoubleWord`, is given stacks of different sizes. `pair.triangular_solve`
     also raises it for matrices that do not fit together, where `lax` has errors
     of its own.
-    **Fix.** Broadcast both to one batch shape first. Give
-    `pair.triangular_solve` a vector as a matrix with one column.
+    **Fix.** Broadcast both to one batch shape first. For a vector `b`, give
+    `pair.triangular_solve` `b[:, None]` with `left_side=True`, and `b[None, :]`
+    without it.
 
 ## Without quax or hijax
 

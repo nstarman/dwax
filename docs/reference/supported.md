@@ -90,21 +90,24 @@ a condition number `κ`.
 - A matrix that is not positive definite gives a factor of NaNs, and a zero on
   the diagonal of a triangular matrix divides by zero. Neither raises.
 - Like other results near the bottom of the range, these lose `lo` to underflow:
-  for float32 components, when the entries of `A`, `b` or the solution are below
-  about `1e-24`. A pivot above about `8e37` can give a solution of 0, as in JAX.
+  for float32 components, when the entries of `A`, `b`, the factor or the
+  solution, or a product of two of them, are below about `1e-24`. A pivot above
+  about `8e37` can give a solution of 0, as in JAX.
 - With float16 or bfloat16 components, `cholesky` raises a `TypeError` from JAX
   0.12, as it does there for a plain array.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
-  outside `quaxify`.
+  outside `quaxify`. The exception is `jax.scipy.linalg.solve`, whose
+  derivatives raise outside `quaxify`: use `cho_solve` there.
 - The loop takes one column or row at a time, not in blocks as LAPACK does, so
   these are meant for small and medium matrices.
 
 ### Not yet supported
 
 - In `jnp.linalg` and `jax.scipy.linalg`: `solve`, `inv`, `lu`, `qr`, `eigh`,
-  `eig`, `svd`, `lstsq`, `pinv`, `det` of a matrix larger than 3 by 3, and the
-  matrix norms with `ord=2`, `ord=-2` and `ord="nuc"`. For a symmetric positive
-  definite matrix, `jax.scipy.linalg.solve` does run with `assume_a="pos"`.
+  `eig`, `svd`, `lstsq`, `pinv`, `expm`, `det` of a matrix larger than 3 by 3,
+  `slogdet` of one larger than 2 by 2, and the matrix norms with `ord=2`,
+  `ord=-2` and `ord="nuc"`. For a symmetric positive definite matrix,
+  `jax.scipy.linalg.solve` does run with `assume_a="pos"`.
 - Other special functions: the Bessel functions, `betainc`, `gammainc` and so
   on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
   `factorial` split `x` by its bits, so they raise too: for positive `x`, use

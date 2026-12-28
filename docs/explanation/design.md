@@ -72,6 +72,8 @@ The hijax primitives are few and general:
   concatenate, `where`, ...), applied to `hi` and `lo` separately. Its transpose
   comes from the array primitive's own.
 - `Sum` and `Matmul`: the reductions, which can lower to Pallas kernels.
+- `Linalg(prim)`: the matrix factorisations and solves. Its derivatives are
+  JAX's own rules for the primitive, run on `DoubleWord`s.
 - `Pack` and `Unpack`: the only ways in and out of the type.
 
 Each primitive's result passes a fusion fence, so XLA compiles one fusion per

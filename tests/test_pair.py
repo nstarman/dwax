@@ -159,26 +159,18 @@ def test_matmul_and_dot_general(dtype):
 
 def test_linalg_matches_doubleword(dtype):
     rng = np.random.default_rng(5)
-    (_, x), (pb, _) = _rand(rng, 9, dtype), _rand(rng, 6, dtype)
-    m = dwax.DoubleWord(x.hi.reshape(3, 3), x.lo.reshape(3, 3))
-    pb = Pair(pb.hi.reshape(2, 3), pb.lo.reshape(2, 3))
-    a = quax.quaxify(lambda m: m @ m.T + jnp.eye(3, dtype=dtype))(m)
-
-    @jax.jit
-    @quax.quaxify
-    def want(a, b):
-        low = jax.lax.linalg.cholesky(a, symmetrize_input=False)
-        return low, jax.lax.linalg.triangular_solve(low, b, lower=True)
-
-    @jax.jit
-    def got(a, b):
-        low = pair.cholesky(a)
-        return low, pair.triangular_solve(low, b, lower=True)
-
-    for p, w in zip(
-        got(Pair(a.hi, a.lo), pb), want(a, dwax.DoubleWord(*pb)), strict=True
-    ):
-        _same(p, w)
+    (a, _), (b, _) = _rand(rng, 9, dtype), _rand(rng, 9, dtype)
+    # Only the lower triangle is read, and the diagonal makes it positive definite.
+    a = Pair(a.hi.reshape(3, 3) + 8 * jnp.eye(3, dtype=dtype), a.lo.reshape(3, 3))
+    b = Pair(b.hi.reshape(3, 3), b.lo.reshape(3, 3))
+    chol = ft.partial(jax.lax.linalg.cholesky, symmetrize_input=False)
+    da, db = dwax.DoubleWord(*a), dwax.DoubleWord(*b)
+    _same(jax.jit(pair.cholesky)(a), jax.jit(quax.quaxify(chol))(da))
+    options = "left_side", "lower", "transpose_a", "unit_diagonal"
+    for opts in ({}, dict.fromkeys(options, True)):
+        got = jax.jit(ft.partial(pair.triangular_solve, **opts))(a, b)
+        solve = ft.partial(jax.lax.linalg.triangular_solve, **opts)
+        _same(got, jax.jit(quax.quaxify(solve))(da, db))
 
 
 def test_linalg_checks_shapes():
