@@ -127,10 +127,11 @@ shown in angle brackets, as `<mode>`.
 
 `triangular_solve got incompatible shapes <shape> and <shape>.`
 :   **When.** `pair.triangular_solve`, or `lax.linalg.triangular_solve` on a
-    `DoubleWord`, is given matrices that do not fit together, or stacks of
-    different sizes.
-    **Fix.** Broadcast both to one batch shape first. A right-hand side needs
-    two dimensions, so give a vector as a matrix with one column.
+    `DoubleWord`, is given stacks of different sizes. `pair.triangular_solve`
+    also raises it for matrices that do not fit together, where `lax` has errors
+    of its own.
+    **Fix.** Broadcast both to one batch shape first. Give
+    `pair.triangular_solve` a vector as a matrix with one column.
 
 ## Without quax or hijax
 

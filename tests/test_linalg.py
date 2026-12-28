@@ -165,6 +165,17 @@ def test_triangular_solve_mixed_operands(dtype):
     assert abs(ref[0, 0] - D(1) / D(3)) < D(U2[dtype])
 
 
+def test_triangular_solve_mixed_component_dtypes():
+    t, b = [[3.0, 0.0], [1.0, 7.0]], [[1.0], [2.0]]
+    with jax.enable_x64(True):
+        f32, f64 = ([DoubleWord(jnp.asarray(x, d)) for x in (t, b)] for d in U2)
+        ref = _jit(_solve_lower)(*f64)
+        for args in ((f32[0], f64[1]), (f64[0], f32[1])):
+            out = _jit(_solve_lower)(*args)
+            assert out.component_dtype == jnp.float64
+            assert (to_dec(out) == to_dec(ref)).all()
+
+
 def test_triangular_solve_singular(dtype):
     # A zero on the diagonal divides by zero, as in JAX, without raising.
     t = np.array([[2.0, 0.0, 0.0], [1.0, 0.0, 0.0], [1.0, 1.0, 1.0]])
@@ -191,16 +202,18 @@ def test_empty(shape):
 
 
 def _solves(a, b):
-    """The factor of `a`, ``a^-1 b`` and ``b^T L^-T``: every rule, on both sides."""
+    """The factor of `a`, ``a^-1 b``, and ``b^T U^-T`` for the unit upper `U` of `a`."""
     low = jnp.linalg.cholesky(a)
-    right = lax.linalg.triangular_solve(low, b.T, lower=True, transpose_a=True)
+    opts = {"lower": False, "transpose_a": True, "unit_diagonal": True}
+    right = lax.linalg.triangular_solve(a, b.T, **opts)
     return low, jsl.cho_solve((low, True), b), right
 
 
 def _dec_solves(a, b):
     low = _dec_cholesky((a + a.T) / 2)  # as `jnp.linalg.cholesky` symmetrises
-    y = _dec_solve(low, b)
-    return low, _dec_solve(low.T, y, lower=False), y.T
+    up = np.triu(a, 1) + np.eye(len(a), dtype=int)
+    x = _dec_solve(low.T, _dec_solve(low, b), lower=False)
+    return low, x, _dec_solve(up, b, lower=False).T
 
 
 _H = D(10) ** -200
