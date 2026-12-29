@@ -121,3 +121,55 @@ def test_astype_out_of_range_is_inf():
     out = quax.quaxify(lambda x: x.astype(jnp.float16))(x)
     np.testing.assert_array_equal(out.hi, [np.inf, -np.inf, 1])
     np.testing.assert_array_equal(out.lo, 0)
+
+
+COMPLEX = "no complex double-word type"
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lambda x: x.astype(complex),
+        lambda x: x * 1j,
+        lambda x: jnp.array([1j, 2.0]) + x,
+        jax.scipy.linalg.sqrtm,
+    ],
+)
+def test_complex_raises(f, x64):
+    # From JAX 0.12, `* 1j` binds `lax.complex`, which has no rule.
+    x = _dw(jnp.float32, (2, 2))
+    with pytest.raises((TypeError, RuntimeError), match=f"{COMPLEX}|No dwax rule"):
+        quax.quaxify(f)(x)
+
+
+@pytest.mark.parametrize(
+    "f",
+    [
+        lambda x, c: x @ c,
+        lambda x, c: jnp.einsum("ij,j->i", c, x[0]),
+        jnp.linalg.solve,
+        lambda _, c: DoubleWord(c),
+        lambda _, c: DoubleWord(1.0, c),
+        lambda _, c: DoubleWord([1.0], [c[0, 0]]),
+        lambda _, c: DoubleWord.from_parts(c, 0.0),
+        lambda _, c: DoubleWord.from_parts(1.0, c),
+        lambda _, c: DoubleWord.from_(c),
+        lambda _, c: DoubleWord.from_(c.real, dtype=complex),
+        lambda *_: DoubleWord.from_(DoubleWord(1.0), dtype=complex),
+        lambda *_: DoubleWord.from_numpy(np.array([1j])),
+        lambda *_: DoubleWord.from_numpy(1.0, complex),
+        lambda _, c: dwax.pair.from_float(c),
+        lambda _, c: dwax.pair.abs(dwax.pair.Pair(c.real, c)),
+    ],
+)
+def test_complex_operand_raises(f, x64):
+    x, c = _dw(jnp.float32, (2, 2)), jnp.array([[1j, 2], [3, 4 - 1j]])
+    with pytest.raises(TypeError, match=COMPLEX):
+        jax.jit(quax.quaxify(f))(x, c)
+
+
+@pytest.mark.parametrize("make", [DoubleWord, DoubleWord.from_parts])
+def test_lo_that_is_not_an_array(make, x64):
+    assert float(make(2.0**126, 2**70).lo) == 2**70  # wider than a JAX integer
+    x = jax.jit(lambda h, t: make([h, h], [t, t]))(jnp.float32(1), jnp.float32(1e-9))
+    np.testing.assert_array_equal(x.lo, np.float32([1e-9, 1e-9]))

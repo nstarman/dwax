@@ -36,8 +36,11 @@ unchanged; the hijax layer is why gradients come out in double-word precision.
 [Design](../explanation/design.md) says why it takes both, and why `dwax.pair`
 and the error-free transformations beneath it, `dwax.eft`, need neither.
 
-An operation dwax has no algorithm for raises an error rather than quietly
-rounding to the component dtype.
+A `jax.lax` operation dwax has no algorithm for raises an error rather than
+quietly rounding to the component dtype. Some JAX functions still lose
+precision, because their own constants are already rounded;
+[Supported operations](../reference/supported.md#accuracy-of-the-functions)
+lists common ones.
 
 ## Where to next
 

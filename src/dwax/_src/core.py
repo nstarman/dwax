@@ -16,6 +16,7 @@ from jaxtyping import Array, ArrayLike
 from plum import dispatch
 from quax.experimental.hijax import HiValue
 
+from .convert import dtypes_of, refuse_complex
 from .hitype import DW
 from .prims import pack, to_float, unpack
 
@@ -144,6 +145,7 @@ class DoubleWord(HiValue):
             self.leaf = hi
             return
         hi = jnp.asarray(hi)
+        refuse_complex(hi.dtype, *dtypes_of(lo))
         if not jnp.issubdtype(hi.dtype, jnp.floating):
             hi = hi.astype(jnp.float32)
         lo = jnp.zeros_like(hi) if lo is None else jnp.asarray(lo, hi.dtype)
@@ -196,6 +198,7 @@ class DoubleWord(HiValue):
     def from_parts(cls, hi: ArrayLike, lo: ArrayLike) -> "DoubleWord":
         """Build from any two components, normalising them first."""
         hi = jnp.asarray(hi)
+        refuse_complex(hi.dtype, *dtypes_of(lo))
         if not jnp.issubdtype(hi.dtype, jnp.floating):
             hi = hi.astype(jnp.float32)
         lo = jnp.asarray(lo, hi.dtype)
@@ -213,6 +216,7 @@ class DoubleWord(HiValue):
         Infinities, NaNs and values beyond `dtype`'s range get ``lo = 0``.
         """
         x = np.asarray(x)
+        refuse_complex(x.dtype, dtype)
         if not np.issubdtype(x.dtype, np.floating):
             x = x.astype(np.float64)
         np_dtype = jnp.dtype(dtype)

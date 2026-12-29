@@ -87,7 +87,7 @@ from jax import lax
 from jaxtyping import ArrayLike
 
 from . import elementary, linalg, ops, special, transcendental
-from .convert import split_plain
+from .convert import dtypes_of, refuse_complex, split_plain
 from .fence import fence
 from .kernels.config import resolve_impl
 from .ops import P, Pair
@@ -164,6 +164,7 @@ def _dtype(*xs: Operand) -> Any:
 def _operand(x: Operand, dtype: Any) -> Pair:
     """Make one operand a `Pair` of ``dtype``, behind a barrier."""
     if isinstance(x, Pair):
+        refuse_complex(x.hi.dtype, *dtypes_of(x.lo))
         hi, lo = jnp.asarray(x.hi), jnp.asarray(x.lo, x.hi.dtype)
     else:
         hi, lo = split_plain(x, dtype, numpy_width=True)

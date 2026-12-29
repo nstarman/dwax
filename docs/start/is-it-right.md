@@ -14,12 +14,12 @@
 
 ## What you want
 
-| You want                                                             | dwax gives                                        | Read more                                                                     |
-| -------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
-| About 14 digits without float64                                      | a float32 `DoubleWord`                            | [What dwax does](what-it-does.md)                                             |
-| About 32 digits                                                      | a float64 `DoubleWord`                            | [How to get more precision than float64](../how-to/use-float64-components.md) |
-| Gradients in double-word precision                                   | `jax.grad`, in either order around `quax.quaxify` | [Supported operations](../reference/supported.md)                             |
-| An error, not a silently rounded answer, for an unsupported function | an error from every operation without a rule      | [Errors and warnings](../reference/errors.md)                                 |
+| You want                                                                        | dwax gives                                        | Read more                                                                     |
+| ------------------------------------------------------------------------------- | ------------------------------------------------- | ----------------------------------------------------------------------------- |
+| About 14 digits without float64                                                 | a float32 `DoubleWord`                            | [What dwax does](what-it-does.md)                                             |
+| About 32 digits                                                                 | a float64 `DoubleWord`                            | [How to get more precision than float64](../how-to/use-float64-components.md) |
+| Gradients in double-word precision                                              | `jax.grad`, in either order around `quax.quaxify` | [Supported operations](../reference/supported.md)                             |
+| An error, not a silently rounded answer, for an unsupported `jax.lax` operation | an error from every operation without a rule      | [Errors and warnings](../reference/errors.md)                                 |
 
 ## What it does not do
 

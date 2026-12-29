@@ -95,8 +95,12 @@ assert rel_err(quax.quaxify(lambda x: x / 10)(x), xs * 0.1) < 1e-14  # 10 is exa
   float64 pair's digits, use `from_(Decimal("0.1"), dtype=jnp.float64)` or a
   `Fraction`. Float64 components need `jax_enable_x64`; without it you silently
   get float32 ones.
-- Some `jnp` functions hide a constant: `jnp.log10` and `jnp.deg2rad` run, but
-  only at float32 accuracy. Divide by a `DoubleWord` of `np.log(10)` instead.
+- Some JAX functions hide a constant or a polynomial and run only at float32
+  accuracy, without an error: `jnp.log10`, `jnp.deg2rad`, `jnp.sinc`, exact
+  `jax.nn.gelu`, and `ndtr`, `expi`, `exp1` and `spence` of `jax.scipy.special`
+  (`ndtr` raises from JAX 0.12). For `log10`, divide by a `DoubleWord` of
+  `np.log(10)`; build `ndtr(x)` as `erfc(-x / r) / 2`, with `r` the `sqrt` of a
+  `DoubleWord` 2.
 - With `jax_enable_x64` on, a float32 `DoubleWord` reports `dtype` float64, and
   Python constants then arrive unrounded. `x.component_dtype` is always the real
   one.

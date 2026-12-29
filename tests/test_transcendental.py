@@ -6,6 +6,7 @@ ceil, clip.
 import decimal
 import functools
 import math
+import statistics
 from decimal import Decimal
 
 import jax
@@ -608,6 +609,44 @@ def test_erf_second_derivative(dtype):
     g2 = jax.grad(g1)(x)
     ref = [-2 * d * _erf_deriv_ref("erf", d) for d in to_dec(x)]
     assert max_rel_err(g2, ref) < FTOL[dtype] * 10
+
+
+def test_recipes_of_the_supported_page():
+    # In place of JAX functions that run at component precision.
+    erfc, erfinv, r2 = jax.scipy.special.erfc, jax.scipy.special.erfinv, math.sqrt(2)
+    gammaln = jax.scipy.special.gammaln
+    phi = np.vectorize(lambda v: math.erfc(-v / r2) / 2)
+    xs = np.linspace(-4.9, 4.9, 24).astype(np.float32)  # no integers: zeros of sinc
+
+    @quax.quaxify
+    def recipes(x, two, one):
+        r, pi = jnp.sqrt(two), 4 * jnp.arctan(one)
+        below, above = jnp.log(erfc(-x / r) / 2), jnp.log1p(-erfc(x / r) / 2)
+        return (
+            erfc(-x / r) / 2,
+            jnp.where(x < 0, below, above),
+            x * erfc(-x / r) / 2,
+            jnp.sin(pi * x) / (pi * x),
+            r * erfinv(2 * (x + 6) / 16 - 1),
+            x[0] + (x[1] - x[0]) * jnp.arange(9) / 8,
+            gammaln(x + 6) + gammaln(two) - gammaln(x + 6 + two),
+        )
+
+    x = xs.astype(np.float64)
+    want = (
+        phi(x),
+        np.where(x < 0, np.log(phi(x)), np.log1p(-phi(-x))),
+        x * phi(x),
+        np.sinc(x),
+        [statistics.NormalDist().inv_cdf((v + 6) / 16) for v in x],
+        np.linspace(x[0], x[1], 9),
+        -np.log((x + 6) * (x + 7)),
+    )
+    got = jax.jit(recipes)(
+        *map(DoubleWord, (jnp.asarray(xs), jnp.ones(()) * 2, jnp.ones(())))
+    )
+    for g, w in zip(got, want, strict=True):
+        np.testing.assert_allclose(g.to_numpy(), w, rtol=2e-13)
 
 
 @pytest.mark.parametrize(

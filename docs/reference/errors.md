@@ -34,6 +34,17 @@ shown in angle brackets, as `<mode>`.
 :   **When.** [`dwax.eft.split_bits`](api/eft.md) is given a float dtype whose
     width has no matching unsigned integer type.
 
+`dwax has no complex double-word type (<dtype>). Keep the real and imaginary parts as two double-word numbers.`
+:   **When.** Something would turn a `DoubleWord` into a complex array, or
+    combine the two: `astype(complex)`, `x @ c` with a complex `c`, or a JAX
+    function that works in complex numbers, such as `jax.scipy.linalg.sqrtm`.
+    `x * 1j` raises this too, or the `RuntimeError` above from JAX 0.12. A
+    complex array given to a constructor or to `dwax.pair` arithmetic is another
+    cause, and so is `DoubleWord.from_(x, dtype=complex)` of an array.
+    **Fix.** Work with the real and imaginary parts. If one array of the dtype
+    the `DoubleWord` reports is precise enough, call `.to_array()` before
+    `quaxify`.
+
 `<op>: operands must share shape and dtype, got <avals>`
 :   **When.** Internal: an internal double-word elementwise primitive got
     operands of different shapes or dtypes. dwax broadcasts and promotes

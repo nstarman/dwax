@@ -24,7 +24,7 @@ from jax.extend.core import Primitive
 from jaxtyping import Array, ArrayLike
 
 from . import intops, prims
-from .convert import split_plain as _split_plain
+from .convert import refuse_complex, split_plain as _split_plain
 from .core import DoubleWord
 from .dint import DoubleInt
 from .fence import assert_plain
@@ -1010,6 +1010,7 @@ def convert_element_type_dw(
     hi, lo = prims.unpack(x.leaf)
     if jnp.dtype(new_dtype) == x.dtype:
         return x  # `jnp` inserts no-op casts freely; stay a DoubleWord.
+    refuse_complex(new_dtype)
     if jnp.dtype(new_dtype) == hi.dtype:  # presented wider: round to hi
         return hi
     # `jnp.sum`, `jnp.mean` and `jnp.var` of a half-precision array cast it to

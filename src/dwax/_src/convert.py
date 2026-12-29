@@ -1,7 +1,7 @@
 # Copyright (c) 2026, Nathaniel Starkman.
 """Splitting plain values into double-word components. Free of hijax and quax."""
 
-__all__ = ("split_plain",)
+__all__ = ("dtypes_of", "refuse_complex", "split_plain")
 
 from typing import Any
 
@@ -9,6 +9,22 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax import lax
+
+
+def refuse_complex(*dtypes: Any) -> None:
+    """Raise if a dtype is complex, rather than lose ``lo`` or an imaginary part."""
+    for dtype in dtypes:
+        if jnp.issubdtype(dtype, jnp.complexfloating):
+            msg = (
+                f"dwax has no complex double-word type ({jnp.dtype(dtype)}). Keep the "
+                "real and imaginary parts as two double-word numbers."
+            )
+            raise TypeError(msg)
+
+
+def dtypes_of(x: Any) -> list[Any]:
+    """Return the dtype or type of each value in `x`, which may be a list of tracers."""
+    return [getattr(v, "dtype", type(v)) for v in jax.tree.leaves(x)]
 
 
 def split_plain(x: Any, dtype: Any, *, numpy_width: bool = False) -> tuple[Any, Any]:
@@ -25,6 +41,7 @@ def split_plain(x: Any, dtype: Any, *, numpy_width: bool = False) -> tuple[Any, 
     except jax.errors.TracerArrayConversionError:
         arr = None
     src = arr.dtype if numpy_width and arr is not None else jnp.result_type(x)
+    refuse_complex(src, dtype)
     wide = jnp.issubdtype(src, jnp.floating) and (
         jnp.finfo(src).nmant > jnp.finfo(dtype).nmant
     )

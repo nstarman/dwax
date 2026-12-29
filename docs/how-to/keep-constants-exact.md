@@ -52,6 +52,20 @@ Use a float64 or better value of the constant: `np.log(10)` is float64. On JAX
 `np.log(2)`; from JAX 0.12 it is a primitive of its own, and dwax's rule for it
 is accurate.
 
+Other JAX functions hide a constant or a polynomial in the same way;
+[Supported operations](../reference/supported.md#accuracy-of-the-functions)
+lists some. The normal distribution function, `jax.scipy.special.ndtr`, is one
+of them (from JAX 0.12 it raises instead). Build it from `erfc`, which dwax
+computes itself:
+
+```python
+from jax.scipy.special import erfc
+
+two = DoubleWord.from_numpy(2.0)
+cdf = quax.quaxify(lambda x, two: erfc(-x / jnp.sqrt(two)) / 2)(x, two)
+print(cdf.to_numpy()[0])  # 0.841344746068543
+```
+
 ## Pass tolerances explicitly
 
 `jnp.finfo(x.dtype)` gives the reported dtype's tolerances, which are the

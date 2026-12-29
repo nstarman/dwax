@@ -18,6 +18,8 @@ import jax._src.core as jax_core
 import jax.numpy as jnp
 from quax.experimental.hijax import HiType, MappingSpec, ShapedArray, register_hitype
 
+from .convert import refuse_complex
+
 
 class _DWMeta(type):
     """Make ``isinstance(x, DW)`` true for a tracer of a `DW` as well."""
@@ -82,6 +84,9 @@ class DWTy(HiType):
 
     shape: tuple[int, ...]
     dtype: Any
+
+    def __post_init__(self) -> None:
+        refuse_complex(self.dtype)
 
     @property
     def ndim(self) -> int:

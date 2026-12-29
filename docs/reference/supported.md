@@ -2,8 +2,10 @@
 
 What runs on a `DoubleWord` and on a `DoubleInt` under `quax.quaxify`, what
 raises, and the [`dwax.pair`](#dwaxpair) function for each `DoubleWord`
-operation. An operation not listed here raises rather than rounding to the
-component dtype; [Errors and warnings](errors.md) has the message.
+operation. A `jax.lax` primitive without a dwax rule raises rather than rounding
+to the component dtype; [Errors and warnings](errors.md) has the message. Some
+JAX functions built from supported primitives
+[lose precision without an error](#accuracy-of-the-functions).
 
 ## `DoubleWord`
 
@@ -37,6 +39,7 @@ the prefix product is in range.
 | float32, with x64 on | float32                                   | `hi`, a plain array                            |
 | float64              | float32                                   | `hi` rounded, a plain array                    |
 | any                  | an integer dtype                          | `hi + lo` truncated toward zero, a plain array |
+| any                  | a complex dtype                           | raises a `TypeError`                           |
 
 Half-precision components stay double-word because `jnp.sum`, `jnp.mean` and
 `jnp.var` cast half-precision input to float32 and back. Use `.to_hi()` to leave
@@ -70,6 +73,30 @@ but only at the precision of the constant they use; see
 [How to keep constants at double-word precision](../how-to/keep-constants-exact.md).
 The same holds for `jnp.linalg.norm` of a vector with an `ord` whose reciprocal
 is rounded, such as 3: JAX takes the root as a power of the rounded `1/ord`.
+
+JAX builds many other functions from constants or polynomial coefficients of its
+own, rounded to the dtype the `DoubleWord` reports. These run without an error,
+but the result is at best good to about the component precision. (With float32
+components and x64 on, the reported dtype is float64, and most of them lose
+little.) Among them are these. `r` is `jnp.sqrt` of a `DoubleWord` 2, and `pi`
+is a `DoubleWord`:
+
+| Function                                                     | In double-word precision instead                                                                                                                                |
+| ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `jax.scipy.special.ndtr(x)`                                  | `erfc(-x / r) / 2`                                                                                                                                              |
+| `jax.scipy.special.log_ndtr(x)`                              | `log1p(-erfc(x / r) / 2)` for `x > 0`. Below, `log(erfc(-x / r) / 2)`, down to `x` about -9 (float32 components) or -35 (float64), where `erfc` nears underflow |
+| `jnp.linspace(a, b, n)`                                      | `a + (b - a) * jnp.arange(n) / (n - 1)`, for `n > 1`                                                                                                            |
+| `jax.scipy.special.ndtri(p)`                                 | `r * erfinv(2 * p - 1)`, for `p` not close to 0                                                                                                                 |
+| `jax.nn.gelu(x, approximate=False)`                          | `x * erfc(-x / r) / 2`                                                                                                                                          |
+| `jnp.sinc(x)`                                                | `sin(pi * x) / (pi * x)`, for `x != 0`                                                                                                                          |
+| `jax.scipy.special.betaln(a, b)`, if `a` or `b` is 8 or more | `gammaln(a) + gammaln(b) - gammaln(a + b)`, for `a` and `b` not very large                                                                                      |
+| `jax.scipy.special.expi`, `exp1`                             | none                                                                                                                                                            |
+| `jax.scipy.special.spence`                                   | none                                                                                                                                                            |
+
+From JAX 0.12, `ndtr`, `log_ndtr`, `ndtri` and `betaln` split their argument by
+its bits, so they raise instead.
+[How to keep constants at double-word precision](../how-to/keep-constants-exact.md#replace-functions-that-hide-a-constant)
+shows `ndtr` as an example.
 
 ### Linear algebra
 
@@ -143,10 +170,12 @@ a condition number `κ`.
 - In `jnp.linalg` and `jax.scipy.linalg`, among others: `qr`, `eig`, `svd` and
   `pinv` (except with `hermitian=True`), `lstsq`, `expm`, and the matrix norms
   with `ord=2`, `ord=-2` and `ord="nuc"`.
+- Complex numbers: `astype(complex)`, `x * 1j`, and functions that work in
+  complex arithmetic, such as `jax.scipy.linalg.sqrtm`.
 - Other special functions: the Bessel functions, `betainc`, `gammainc` and so
-  on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` and
-  `factorial` split `x` by its bits, so they raise too: for positive `x`, use
-  `jnp.exp(gammaln(x))`.
+  on. Each needs its own double-word algorithm. `jax.scipy.special.gamma` splits
+  `x` by its bits, so it raises too, as does `factorial` from JAX 0.12: for
+  positive `x`, use `jnp.exp(gammaln(x))`.
 - `polygamma(m, x)` for `m` above 1, and so the third derivative of `gammaln`.
 - `jax.grad` of `.at[].apply` _inside_ `quaxify`: JAX has no rule for it. Taking
   the gradient outside `quaxify` works when no index can repeat (a slice, one
