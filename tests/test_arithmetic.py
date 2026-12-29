@@ -6,8 +6,9 @@ import jax.numpy as jnp
 import numpy as np
 import pytest
 import quax
+from jax import lax
 
-from dwax import DoubleWord
+from dwax import DoubleInt, DoubleWord
 
 from .conftest import TOL, max_rel_err, random_dw, to_dec
 
@@ -144,3 +145,22 @@ def test_a_subclass_operand_does_not_set_the_result_type():
     mul = quax.quaxify(lambda x, y: x * y)
     assert type(mul(s, a)) is DoubleWord
     assert type(mul(a, s)) is DoubleWord
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize(("exponent", "expected"), [(np.array(3), 3.375), (0.0, 1.0)])
+def test_integer_pow_takes_an_exponent_that_is_no_int(exponent, expected, jit):
+    f = quax.quaxify(lambda a: lax.integer_pow(a, exponent))
+    out = (jax.jit(f) if jit else f)(DoubleWord.from_(jnp.float32(1.5)))
+    assert float(out.hi) == expected
+
+
+@pytest.mark.parametrize("jit", [False, True])
+@pytest.mark.parametrize("cls", [DoubleWord, DoubleInt])
+def test_integer_pow_leaves_a_numpy_exponent_alone(cls, jit):
+    n = np.array(5)
+    x = cls.from_(jnp.asarray(3, "float32" if cls is DoubleWord else "int32"))
+    for _ in range(2):
+        f = quax.quaxify(lambda a: lax.integer_pow(a, n))  # new, so jit retraces
+        assert (jax.jit(f) if jit else f)(x).to_numpy() == 243
+        assert n == 5

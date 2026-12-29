@@ -154,7 +154,7 @@ def integer_pow(x: Pair, n: int) -> Pair:
     while n:
         if n & 1:
             out = mul(out, base)
-        n >>= 1
+        n = n >> 1  # `>>=` would halve a caller's NumPy exponent in place
         if n:
             base = mul(base, base)
     return out
