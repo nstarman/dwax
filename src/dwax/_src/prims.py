@@ -106,6 +106,22 @@ def _to_leading(x: Any, dim: Any, size: int) -> Any:
     return jnp.moveaxis(x, dim, 0)
 
 
+def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
+    """Run `fn` through quax, with each `DW` in `args` as a `DoubleWord`."""
+    from quax import quaxify  # noqa: PLC0415
+
+    from .core import DoubleWord  # noqa: PLC0415  # circular
+
+    def wrap(x: Any) -> Any:
+        return DoubleWord(x) if isinstance(x, DW) else x
+
+    def unwrap(x: Any) -> Any:
+        return x.leaf if isinstance(x, DoubleWord) else x
+
+    out = quaxify(fn)(*jax.tree.map(wrap, args))
+    return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
+
+
 class _LinearPrim(HiPrim):
     """A primitive that is linear in all its differentiable inputs.
 
@@ -186,8 +202,11 @@ class Unpack(_LinearPrim):
         return self(x), None
 
     def vjp_bwd_retval(self, res: Any, g: Any) -> Any:
-        gh, gl = (instantiate_zeros(t) for t in g)
-        return (pack(gh, gl, normalize=True),)
+        # `lo` is what rounding `x` to `hi` left over, so its derivative is 0 to
+        # rounding, as in `jvp`. Adding its cotangent to that of `hi` would double
+        # the gradient of `hi + lo`, and of a `pack` of the two.
+        gh = instantiate_zeros(g[0])
+        return (pack(gh, jnp.zeros_like(gh), normalize=False),)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         (x,), (d,) = args, dims
@@ -209,9 +228,8 @@ def unpack(x: DW) -> tuple[Any, Any]:
 # ---------------------------------------------------------------------------
 # Conversions
 #
-# Primitives of their own, not `unpack`, a cast and `pack`: those two are not
-# each other's transpose (each part of a `Pack` gets the whole cotangent, and
-# `Unpack` adds up what its parts got), so the round trip doubled gradients.
+# Primitives of their own, not `unpack`, a cast and `pack`: a cotangent keeps
+# only its leading word through those two.
 
 
 class Cast(_LinearPrim):
@@ -759,18 +777,14 @@ class Linear(_LinearPrim):
         self.vjp_bwd(plain, out_ct, *maybe_accums)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
-        mask = self.dw_mask
-        size = axis_data.size
-        args = [
-            _to_leading(a, d, size) if m else a
-            for a, d, m in zip(args, dims, mask, strict=True)
-        ]
-        in_axes = [0 if m else d for d, m in zip(dims, mask, strict=True)]
-        parts = [unpack(a) if m else (a, a) for a, m in zip(args, mask, strict=True)]
-        his = [p[0] for p in parts]
-        los = [p[1] for p in parts]
-        fn = jax.vmap(lambda *xs: self._apply(xs), in_axes=in_axes)
-        return pack(fn(*his), fn(*los), normalize=False), DWSpec()
+        # As for the transpose above: JAX's own batching rule, run through quax,
+        # dispatches back to `Linear`. Splitting into words here would round
+        # every cotangent to one word.
+        in_axes = [0 if isinstance(d, DWSpec) else d for d in dims]
+        fn = jax.vmap(
+            lambda *xs: self._apply(xs), in_axes=in_axes, axis_size=axis_data.size
+        )
+        return _quaxed(fn, *args), DWSpec()
 
 
 def linear(prim: Primitive, *args: Any, **params: Any) -> DW:

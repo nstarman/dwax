@@ -293,7 +293,7 @@ class DoubleWord(HiValue):
         if not jnp.issubdtype(dtype, jnp.floating):
             msg = f"to_array needs a floating dtype, got {dtype}"
             raise TypeError(msg)
-        # `to_float`, not `unpack` and a sum: that doubles gradients (see `Cast`).
+        # `to_float`, not `unpack` and a sum: that rounds cotangents (see `Cast`).
         wide = jnp.result_type(self.component_dtype, dtype)
         if wide == self.component_dtype:
             return self.hi.astype(dtype)
