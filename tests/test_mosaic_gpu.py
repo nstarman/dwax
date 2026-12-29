@@ -128,11 +128,14 @@ def test_pair_lowers_in_kernel(name):
     assert "mosaic_gpu" in _lower(call, *x)
 
 
-@pytest.mark.parametrize("name", ["mul", "div"])
+@pytest.mark.parametrize("name", ["mul", "div", "sinh"])
 def test_pair_lowers_in_kernel_warpgroup(name):
+    if name == "sinh" and jax.__version_info__ < (0, 12, 2):
+        pytest.skip("older JAX cannot lower a barrier on scalars here")
     op = getattr(pair, name)
     x = _random(np.random.default_rng(3), (N,), jnp.float32)
-    call = _in_kernel(lambda x: op(x, x), plgpu.LoweringSemantics.Warpgroup)
+    fn = op if name in UNARY else (lambda x: op(x, x))
+    call = _in_kernel(fn, plgpu.LoweringSemantics.Warpgroup)
     assert "mosaic_gpu" in _lower(call, *x)
 
 
