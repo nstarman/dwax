@@ -74,6 +74,16 @@ to 10) holds for all three with `u` replaced by a small multiple of `u²`. Each
 runs as one `fori_loop` over a whole stack of matrices, so the compile time
 grows only slowly with their size.
 
+The symmetric eigenproblem is solved by the cyclic Jacobi method (Golub and Van
+Loan 2013, section 8.5). The matrix is first scaled by a power of two, so that
+no square overflows. A sweep then zeroes each entry off the diagonal in turn
+with a rotation, and sweeps repeat until all of these entries are below about
+`4 u²` times the largest entry of the matrix. That takes about ten sweeps, or up
+to a few times as many where eigenvalues repeat or cluster, and a matrix that
+has not converged after 100 gives NaNs. Every step is a rotation, so the
+eigenvectors stay orthogonal to a small multiple of `n u²` however close the
+eigenvalues are.
+
 Special values follow IEEE semantics on `hi`: where the plain
 component-precision result is inf or NaN, it is returned with `lo = 0` (the
 error-free transformations alone would give NaN), and exact zeros keep their
@@ -120,6 +130,8 @@ accurate to about `2**-48`, exactly when it fits in 48 bits.
   basic building blocks of double-word arithmetic", ACM TOMS 44(2), 2017.
 - Y. Hida, X. S. Li, D. H. Bailey, "Library for double-double and quad-double
   arithmetic" (the QD library), 2007.
+- G. H. Golub, C. F. Van Loan, _Matrix Computations_, 4th ed., Johns Hopkins
+  University Press, 2013.
 - N. J. Higham, _Accuracy and Stability of Numerical Algorithms_, 2nd ed.,
   SIAM, 2002.
 - J. A. C. Weideman, "Computation of the complex error function", SIAM Journal

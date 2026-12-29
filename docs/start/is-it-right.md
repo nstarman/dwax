@@ -27,7 +27,7 @@
   pairs overflow where float32 does. See
   [Sharp bits](../explanation/sharp-bits.md#range-is-the-component-dtypes).
 - It does not cover every function: the Bessel functions, `betainc` and
-  `jnp.linalg.svd` on a `DoubleWord` are among those not yet supported. See
+  `jnp.linalg.qr` on a `DoubleWord` are among those not yet supported. See
   [Supported operations](../reference/supported.md).
 - Some transforms, such as `jax.hessian` and `eqx.filter_jit`, only take a
   `DoubleWord` when they are inside `quax.quaxify`. See

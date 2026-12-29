@@ -607,6 +607,11 @@ def cholesky_dw(x: DW, /, **params: Any) -> DW:
     return prims.linalg_bind(lax.linalg.cholesky_p, x, **params)
 
 
+@quax.register(lax.linalg.eigh_p, unwrap=DoubleWord)
+def eigh_dw(x: DW, /, **params: Any) -> list[DW]:
+    return prims.linalg_bind(lax.linalg.eigh_p, x, **params)
+
+
 @quax.register(lax.linalg.lu_p, unwrap=DoubleWord)
 def lu_dw(x: DW, /, **params: Any) -> list[Any]:
     lu, pivots, perm = prims.linalg_bind(lax.linalg.lu_p, x, **params)

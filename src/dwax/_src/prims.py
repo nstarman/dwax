@@ -122,15 +122,19 @@ def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
     """Run `fn` through quax, with each `DW` in `args` as a `DoubleWord`."""
     from quax import quaxify  # noqa: PLC0415
 
-    from .core import DoubleWord  # noqa: PLC0415  # circular
+    from .core import DoubleWord, _presented  # noqa: PLC0415  # circular
 
     def wrap(x: Any) -> Any:
+        if isinstance(x, ad.Zero) and isinstance(x.aval, DWTy):
+            return ad.Zero(ShapedArray(x.aval.shape, _presented(x.aval.dtype)))
         return DoubleWord(x) if isinstance(x, DW) else x
 
     def unwrap(x: Any) -> Any:
         return x.leaf if isinstance(x, DoubleWord) else x
 
-    out = quaxify(fn)(*jax.tree.map(wrap, args))
+    # A symbolic zero is a pytree node, with no leaves.
+    args = jax.tree.map(wrap, args, is_leaf=lambda x: isinstance(x, ad.Zero))
+    out = quaxify(fn)(*args)
     return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
 
 
@@ -967,6 +971,7 @@ def matmul(a: DW, b: DW) -> DW:
 
 _LINALG: dict[Primitive, Callable[..., Any]] = {
     jax.lax.linalg.cholesky_p: linalg.cholesky,
+    jax.lax.linalg.eigh_p: linalg.eigh,
     jax.lax.linalg.lu_p: linalg.lu,
     jax.lax.linalg.triangular_solve_p: linalg.triangular_solve,
 }
@@ -1014,8 +1019,10 @@ class Linalg(HiPrim):
         return _quaxed(lambda *xs: jax.vjp(self._bind, *xs), *args)
 
     def vjp_bwd_retval(self, f_vjp: Any, g: Any) -> Any:
-        # Mapped over `out_aval`, as a symbolic zero is a pytree with no leaves.
-        g = jax.tree.map(lambda _, t: instantiate_zeros(t), self.out_aval, g)
+        if not any(isinstance(t, DW) for t in jax.tree.leaves(g)):
+            return tuple(map(_zero_like, self.in_avals))
+        # Some zeros stay symbolic: the derivative of an eigenvector nobody uses
+        # may be infinite, and 0 times that is NaN.
         return _quaxed(lambda f, g: f(g), f_vjp, g)
 
     def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:

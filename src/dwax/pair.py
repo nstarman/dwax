@@ -23,9 +23,9 @@ Comparisons return plain boolean arrays.
 `jax.vmap` and `jax.lax.scan` handle it with no extra setup, and
 `DoubleWord(p.hi, p.lo)` / ``Pair(x.hi, x.lo)`` convert between the two.
 What it lacks: existing `jax.numpy` code does not run on it (call these
-functions instead), and `jax.grad` through it differentiates ``hi`` and ``lo``
-as two separate floats, so gradients are only as accurate as the component
-dtype. Use `DoubleWord` for double-word gradients.
+functions instead), and `jax.grad` through it works in plain floats of the
+component dtype, so gradients are only as accurate as that dtype. Use
+`DoubleWord` for double-word gradients.
 
 The building blocks underneath, TwoSum and TwoProduct, are in `dwax.eft`.
 Drop down to them to write a double-word algorithm that is not here, or to
@@ -51,6 +51,7 @@ __all__ = (
     "digamma",
     "div",
     "dot_general",
+    "eigh",
     "eq",
     "erf",
     "erfc",
@@ -114,6 +115,7 @@ from ._src.pair import (
     digamma,
     div,
     dot_general,
+    eigh,
     eq,
     erf,
     erfc,

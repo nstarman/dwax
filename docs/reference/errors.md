@@ -129,8 +129,9 @@ shown in angle brackets, as `<mode>`.
     **Fix.** Broadcast them to one batch shape first, or use
     `pair.dot_general`.
 
-`cholesky needs square matrices, got shape <shape>.`
-:   **When.** `pair.cholesky` is given matrices that are not square.
+`<cholesky or eigh> needs square matrices, got shape <shape>.`
+:   **When.** `pair.cholesky` or `pair.eigh` is given matrices that are not
+    square.
 
 `triangular_solve got incompatible shapes <shape> and <shape>.`
 :   **When.** `pair.triangular_solve`, or `lax.linalg.triangular_solve` on a

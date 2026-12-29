@@ -3,16 +3,17 @@
 
 The implementations (the ``expand`` rules) behind `dwax._src.prims.Linalg`;
 nothing here knows about hijax or quax. Each works on a stack of matrices, with
-a `jax.lax.fori_loop` over the ``n`` columns (or rows), so the graph and the
-compile time grow only slowly with ``n``.
+a `jax.lax.fori_loop` over the ``n`` columns or rows (for `eigh`, over the pairs
+of them), so the graph and the compile time grow only slowly with ``n``.
 
-Inner products are double-word products summed pairwise, and the updates of LU
-are double-word too, so the classical backward-error bounds (Higham, *Accuracy
-and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, chapters 8 to 10)
-hold with the unit roundoff replaced by a small multiple of ``u**2``.
+Except in `eigh`, inner products are double-word products summed pairwise, and
+the updates of LU are double-word too, so the classical backward-error bounds
+(Higham, *Accuracy and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002,
+chapters 8 to 10) hold with the unit roundoff replaced by a small multiple of
+``u**2``.
 """
 
-__all__ = ("cholesky", "lu", "triangular_solve")
+__all__ = ("cholesky", "eigh", "lu", "triangular_solve")
 
 from typing import Any
 
@@ -21,7 +22,11 @@ from jax import lax
 
 from . import ops
 from .fence import fence
-from .ops import P, Pair
+from .ops import P, Pair, _fixup
+from .transcendental import _exponent, _ldexp, _scalar
+
+# About ten sweeps are enough, or a few times that where eigenvalues repeat.
+_MAX_SWEEPS = 100
 
 
 def _at(p: Pair, idx: Any) -> Pair:
@@ -73,6 +78,93 @@ def cholesky(a: Pair) -> Pair:
     return Pair(
         jnp.where(ok, jnp.tril(out.hi), jnp.nan), jnp.where(ok, jnp.tril(out.lo), 0)
     )
+
+
+def eigh(
+    a: Pair,
+    *,
+    lower: bool,
+    subset_by_index: tuple[int, int] | None,
+    **_: Any,  # always Jacobi; always sorted, as in JAX on CPU and GPU
+) -> list[Pair]:
+    """`jax.lax.linalg.eigh` by cyclic Jacobi, from one triangle of each matrix.
+
+    Each sweep zeroes the entries ``(p, q)``, ``p < q``, in turn with the
+    rotation of Golub and Van Loan (*Matrix Computations*, 4th ed., section
+    8.5), and sweeps run until every entry off the diagonal is below about
+    ``eps**2`` times the largest entry of the matrix. Returns the eigenvectors,
+    as columns, and the eigenvalues. A matrix that is not finite, or that has not
+    converged after `_MAX_SWEEPS`, gives NaNs.
+    """
+    n = a.shape[-1]
+    if a.shape[-2:] != (n, n):
+        msg = f"eigh needs square matrices, got shape {a.shape}."
+        raise ValueError(msg)
+    kept = slice(*(subset_by_index or (0, n)))
+    if a.hi.size == 0:
+        v = _at(a, (..., kept))
+        return [v, P(jnp.zeros((*v.shape[:-2], v.shape[-1]), v.hi.dtype))]
+    a = a if lower else _mT(a)
+    a = Pair(*(jnp.tril(w) + jnp.matrix_transpose(jnp.tril(w, -1)) for w in a))
+    # Scaled exactly, so that the largest entry is near 1 and no square overflows.
+    top = jnp.max(jnp.abs(a.hi), (-2, -1), keepdims=True)
+    exponent = _exponent(top)
+    a = _ldexp(a, -exponent)
+    tol = jnp.finfo(a.hi.dtype).eps ** 2
+    ps, qs = jnp.triu_indices(n, 1)  # not NumPy's: Pallas refuses constants
+    add, sub, mul, div = (
+        lambda x, y, op=op: fence(op(x, y))
+        for op in (ops.add, ops.sub, ops.mul, ops.div)
+    )
+
+    one = _scalar(1.0, top[..., 0])  # behind a barrier, or XLA folds error terms
+
+    def rotate(i: Any, x: Pair) -> Pair:
+        p, q = ps[i], qs[i]
+        app, aqq, apq = (_at(x, (..., *j, None)) for j in ((p, p), (q, q), (p, q)))
+        # tan = sin / cos is the smaller root, so the angle is at most pi / 4.
+        d = sub(aqq, app)
+        sign = jnp.where(d.hi < 0, -2, 2).astype(d.hi.dtype)
+        sin = Pair(apq.hi * sign, apq.lo * sign)
+        cos = add(ops.abs(d), fence(ops.sqrt(add(mul(d, d), mul(sin, sin)))))
+        # Normalised through the tangent: next to 1, its square cannot underflow.
+        tan = div(sin, cos)
+        tan = Pair(*(jnp.where(jnp.abs(apq.hi) <= tol, 0, t) for t in tan))
+        cos = div(one, fence(ops.sqrt(add(one, mul(tan, tan)))))
+        sin = mul(tan, cos)
+        for at in (lambda j: (..., j), lambda j: (..., j, slice(None))):
+            xp, xq = _at(x, at(p)), _at(x, at(q))
+            x = _set(x, at(p), sub(mul(cos, xp), mul(sin, xq)))
+            x = _set(x, at(q), add(mul(sin, xp), mul(cos, xq)))
+        zero = P(jnp.zeros((), x.hi.dtype))
+        return _set(_set(x, (..., p, q), zero), (..., q, p), zero)
+
+    def unconverged(x: Pair) -> Any:  # for each matrix
+        return jnp.any(jnp.abs(x.hi[..., ps, qs]) > tol, -1)
+
+    def go_on(carry: Any) -> Any:
+        sweeps, x = carry
+        return (sweeps < _MAX_SWEEPS) & jnp.any(unconverged(x))
+
+    def sweep(carry: Any) -> Any:
+        sweeps, x = carry
+        return sweeps + 1, lax.fori_loop(0, len(ps), rotate, x)
+
+    # The columns of the identity below `a` turn into the eigenvectors.
+    eye = jnp.broadcast_to(jnp.eye(n, dtype=a.hi.dtype), a.shape)
+    x = Pair(*(jnp.concatenate(w, -2) for w in zip(a, P(eye), strict=True)))
+    if n > 1:
+        x = lax.while_loop(go_on, sweep, (0, x))[1]
+    ok = jnp.isfinite(top) & ~unconverged(x)[..., None, None]
+    x = Pair(jnp.where(ok, x.hi, jnp.nan), jnp.where(ok, x.lo, 0))
+    w = Pair(*(jnp.diagonal(u, 0, -2, -1) for u in x))
+    w = _ldexp(w, exponent[..., 0])
+    w = _fixup(w, w.hi)  # an eigenvalue can overflow
+    v = _at(x, (..., slice(n, None), slice(None)))
+    order = jnp.lexsort((w.lo, w.hi))[..., kept]
+    w = Pair(*(jnp.take_along_axis(u, order, -1) for u in w))
+    v = Pair(*(jnp.take_along_axis(u, order[..., None, :], -1) for u in v))
+    return [v, w]
 
 
 def lu(a: Pair) -> list[Any]:

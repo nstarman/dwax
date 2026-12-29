@@ -126,10 +126,11 @@ any difference found there is a difference in the arithmetic.
 What the middle layer gives up is what the top layer was built for. Existing
 `jax.numpy` code does not run on a `Pair`; it has to be rewritten as `dwax.pair`
 calls. And `jax.grad` through `dwax.pair` code sees two independent floats: it
-differentiates the error-free transformations themselves, so the gradient is
-only as accurate as the component dtype (the quax-alone column of the table
-above). If gradients matter, `DoubleWord` is the right layer; if they do not,
-and the code is yours to write, `dwax.pair` is the lighter one.
+differentiates the error-free transformations themselves (`pair.eigh` has a rule
+of its own, in the same precision), so the gradient is only as accurate as the
+component dtype (the quax-alone column of the table above). If gradients matter,
+`DoubleWord` is the right layer; if they do not, and the code is yours to write,
+`dwax.pair` is the lighter one.
 
 ## Integers
 

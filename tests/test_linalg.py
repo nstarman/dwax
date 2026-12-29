@@ -87,6 +87,24 @@ def _dec_lu_solve(a, b):
     return packed, _dec_solve(packed, ab[:, n:], lower=False), np.array([det])
 
 
+def _dec_eigh(a):
+    """Eigenvalues, ascending, and eigenvectors by Jacobi rotations."""
+    n = len(a)
+    a, v = (a + a.T) / 2, np.eye(n, dtype=int) * D(1)
+    for _ in range(12):  # each sweep about doubles the digits
+        for p, q in zip(*np.triu_indices(n, 1), strict=True):
+            if a[p, q]:
+                d = a[q, q] - a[p, p]
+                t = 2 * a[p, q] / (abs(d) + (d**2 + 4 * a[p, q] ** 2).sqrt())
+                t = -t if d < 0 else t
+                c = 1 / (1 + t**2).sqrt()
+                turn = np.eye(n, dtype=int) * D(1)
+                turn[[p, q], [p, q]], turn[p, q], turn[q, p] = c, t * c, -t * c
+                a, v = turn.T @ a @ turn, v @ turn
+    order = np.argsort(np.diag(a))
+    return np.diag(a)[order], v[:, order]
+
+
 def _assert_small(residual, scale, bound):
     """``|residual| <= bound * scale``, elementwise and exactly."""
     residual, scale = np.broadcast_arrays(residual, scale)
@@ -257,12 +275,122 @@ def test_lu_singular(dtype):
     assert not np.isfinite(x.hi).any()
 
 
+def _check_eigh(a, dtype):
+    """``A V = V Λ`` and ``V^T V = I`` to the documented bounds, and the order."""
+    w, v = map(to_dec, _jit(jnp.linalg.eigh)(a))
+    da, n = to_dec(a), a.shape[-1]
+    da, bound = (da + da.mT) / 2, C * n * U2[dtype]
+    norm = abs(w).max(-1)[:, None, None]
+    _assert_small(da @ v - v * w[:, None, :], norm, bound)
+    _assert_small(v.mT @ v - np.eye(n, dtype=int), D(1), 2 * bound)
+    assert (np.diff(w) >= 0).all()
+
+
+def test_eigh_backward_error(dtype):
+    rng = np.random.default_rng(5)
+    w = np.array(
+        [
+            [-3.0, -1.0, 0.5, 2.0, 4.0],
+            [-1.0, 2.0, 2.0, 2.0, 5.0],  # repeated
+            [1.0, 1.0 + 1e-12, 1.0 + 2e-12, 3.0, 3.0 + 1e-9],  # clustered
+            [1e-12, 1e-8, 1e-4, 1.0, 1e4],  # graded
+            [-3e30, 1e30, 2e30, 3e30, 4e30],  # squares overflow in float32
+        ]
+    )
+    q = np.linalg.qr(rng.normal(size=(5, 5, 5)))[0]
+    x = (q * w[:, None]) @ q.mT
+    _check_eigh(_dw((x + x.mT) / 2, dtype, rng), dtype)
+
+
+def test_eigh_many_sweeps(dtype):
+    # Repeated and clustered eigenvalues, and rows that grow, converge slowly.
+    # The norm of the last one, a Hadamard matrix, is four times its entries.
+    rng, n = np.random.default_rng(8), 16
+    q = np.linalg.qr(rng.normal(size=(2, n, n)))[0]
+    w = np.where(np.arange(n) % 2, 1.0, [[-1.0], [1.0 + 1e-9]])
+    grow = np.geomspace(1e-10, 1.0, n)
+    x = rng.normal(size=(n, n)) * grow * grow[:, None]
+    hadamard = ft.reduce(np.kron, [np.array([[1, 1], [1, -1]])] * 4)
+    x = np.stack([*((q * w[:, None]) @ q.mT), x, hadamard])
+    _check_eigh(_dw((x + x.mT) / 2, dtype, rng), dtype)
+
+
+def test_eigh_nearly_diagonal():
+    # The squares of these entries off the diagonal lose their `lo` to underflow.
+    c, e = 0.9829526543617249, 1.5684483389007252e-14
+    _check_eigh(_dw(np.array([[[c, e], [e, c]]]), jnp.float32), jnp.float32)
+
+
+def test_eigh_not_converged(monkeypatch):
+    monkeypatch.setattr("dwax._src.linalg._MAX_SWEEPS", 2)
+    x = np.random.default_rng(9).normal(size=(8, 8))
+    w, v = _jit(jnp.linalg.eigh)(_dw(np.stack([x + x.T, np.eye(8)]), jnp.float32))
+    for y in (w, v):
+        assert np.isnan(y.hi[0]).all()
+        assert np.isfinite(y.hi[1]).all()
+
+
+@pytest.mark.parametrize("lower", [True, False])
+def test_eigh_options(dtype, lower):
+    # The other triangle is not read, and a subset is a slice of the whole.
+    rng = np.random.default_rng(6)
+    x = rng.normal(size=(4, 4))
+    keep = np.tri(4, dtype=bool) if lower else ~np.tri(4, k=-1, dtype=bool)
+    a, half = _dw(x + x.T, dtype), _dw(np.where(keep, x + x.T, np.nan), dtype)
+
+    @_jit
+    def f(a, half):
+        # The order without sorting is up to dwax, which sorts all the same.
+        eigh = lax.linalg.eigh
+        kw = {"lower": lower, "symmetrize_input": False, "sort_eigenvalues": False}
+        return eigh(a), eigh(half, **kw), eigh(half, subset_by_index=(1, 3), **kw)
+
+    full, got, part = (list(map(to_dec, out)) for out in f(a, half))
+    for x, y, z in zip(full, got, part, strict=True):
+        _assert_small(x - y, abs(x).max(), TOL[dtype])
+        _assert_small(y[..., 1:3] - z, abs(x).max(), TOL[dtype])
+
+
+def test_eigh_not_finite(dtype):
+    a = np.stack([np.eye(3)] * 3)
+    a[0, 1, 1], a[1, 2, 0], a[1, 0, 2] = np.nan, np.inf, np.inf
+    w, v = _jit(jnp.linalg.eigh)(_dw(a, dtype))
+    for x in (w, v):
+        assert np.isnan(x.hi[:2]).all()
+        assert (x.lo == 0).all()
+    assert (w.hi[2] == 1).all()
+
+
+def test_eigh_overflow(dtype):
+    # The entries are finite, and the larger eigenvalue is not.
+    big = jnp.full((2, 2), 0.9 * jnp.finfo(dtype).max, dtype)
+    a = dwax.pair.Pair(big, big * jnp.finfo(dtype).eps / 8)
+    w, _ = jax.jit(dwax.pair.eigh)(a)
+    assert w.hi[1] == jnp.inf
+    assert w.lo[1] == 0
+
+
+def test_svd_hermitian(dtype):
+    # It runs through `eigh`: the one way to get an `svd` so far.
+    x = np.random.default_rng(13).normal(size=(4, 4))
+    a = _dw(x + x.T, dtype)
+    svd = ft.partial(jnp.linalg.svd, hermitian=True)
+    u, s, vh = map(to_dec, _jit(svd)(a))
+    _assert_small(u * s @ vh - to_dec(a), s.max(), C * 4 * U2[dtype])
+
+
+def test_eigh_one_by_one():
+    _check_eigh(_dw(np.array([[[-3.0]]]), jnp.float32), jnp.float32)
+
+
 @pytest.mark.parametrize("shape", [(0, 0), (0, 3, 3), (2, 0, 0)])
 def test_empty(shape):
     a = DoubleWord(jnp.zeros(shape, jnp.float32))
     assert _jit(jnp.linalg.cholesky)(a).shape == shape
     got = _jit(lax.linalg.lu)(a)
     assert [x.shape for x in got] == [x.shape for x in lax.linalg.lu(a.hi)]
+    got = _jit(jnp.linalg.eigh)(a)
+    assert [x.shape for x in got] == [x.shape for x in jnp.linalg.eigh(a.hi)]
     for m in (0, 2):
         b = DoubleWord(jnp.zeros((*shape[:-1], m), jnp.float32))
         assert _jit(_solve_lower)(a, b).shape == b.shape
@@ -292,7 +420,21 @@ def _lu_solve(a, b):
     return factors[0], jsl.lu_solve(factors, b), jnp.linalg.det(a)
 
 
-_CASES = {"cholesky": (_solves, _dec_solves), "lu": (_lu_solve, _dec_lu_solve)}
+def _eigh_square(a, b):  # squared, as the sign of an eigenvector is free
+    w, v = jnp.linalg.eigh(a)
+    return w, (v.mT @ b) ** 2
+
+
+def _dec_eigh_square(a, b):
+    w, v = _dec_eigh(a)
+    return w, (v.T @ b) ** 2
+
+
+_CASES = {
+    "cholesky": (_solves, _dec_solves),
+    "lu": (_lu_solve, _dec_lu_solve),
+    "eigh": (_eigh_square, _dec_eigh_square),
+}
 _H = D(10) ** -200
 
 
@@ -388,6 +530,18 @@ def test_linear_in_b(dtype):
     (got,) = jax.linear_transpose(ft.partial(solve, a), b)(y)
     ref = _dec_solve(low.T, to_dec(y), lower=False)
     _assert_small(to_dec(got) - ref, abs(ref).max(), TOL[dtype])
+
+
+def test_grad_repeated_eigenvalues(dtype):
+    # The eigenvectors' derivative is infinite here, but nothing uses it.
+    def f(a):
+        return jnp.sum(jnp.linalg.eigvalsh(a) ** 3)
+
+    a = _dw(np.eye(3) * 2, dtype)
+    inside = _jit(jax.grad(f))(a)
+    outside = jax.jit(jax.grad(lambda a: quax.quaxify(f)(a).hi))(a)
+    for g in (inside, outside):
+        _assert_small(to_dec(g) - np.eye(3, dtype=int) * 12, D(12), TOL[dtype])
 
 
 @pytest.mark.parametrize("case", _CASES)
@@ -495,7 +649,8 @@ def test_float32_words_under_x64():
         a = _spd(np.random.default_rng(8), (3, 3), 10.0)
 
         def loss(x):
-            return jnp.sum(jnp.linalg.cholesky(x))
+            w = jnp.linalg.eigvalsh(x)
+            return jnp.sum(jnp.linalg.cholesky(x)) + jnp.sum(w**3)
 
         ref = jax.grad(loss)(jnp.asarray(a))
         dw = _dw(a, jnp.float32)
@@ -544,15 +699,18 @@ def test_vmap_solve():
     assert (to_dec(one(a, b)) == to_dec(solve(a, b))).all()
 
 
-def test_vmap_lu():
+@pytest.mark.parametrize("f", [lax.linalg.lu, jnp.linalg.eigh], ids=["lu", "eigh"])
+def test_vmap_several_outputs(f):
     rng = np.random.default_rng(11)
     a = _dw(rng.normal(size=(4, 3, 3)), jnp.float32, rng)
-    lu = quax.quaxify(lambda a: list(lax.linalg.lu(a)))
-    axes = [dwax.MAPPED, 0, 0]  # the pivots and the permutation are plain arrays
-    one = jax.vmap(lu, in_axes=dwax.MAPPED, out_axes=axes, axis_size=4)
-    (got, *got_ints), (ref, *ref_ints) = jax.jit(one)(a), jax.jit(lu)(a)
-    assert (to_dec(got) == to_dec(ref)).all()
-    np.testing.assert_array_equal(got_ints, ref_ints)
+    several = quax.quaxify(lambda a: list(f(a)))
+    refs = jax.jit(several)(a)
+    # The pivots and the permutation of `lu` are plain arrays.
+    axes = [dwax.MAPPED if isinstance(x, DoubleWord) else 0 for x in refs]
+    one = jax.vmap(several, in_axes=dwax.MAPPED, out_axes=axes, axis_size=4)
+    for got, ref in zip(jax.jit(one)(a), refs, strict=True):
+        exact = to_dec if isinstance(ref, DoubleWord) else np.asarray
+        np.testing.assert_array_equal(exact(got), exact(ref))
 
 
 # ---------------------------------------------------------------------------

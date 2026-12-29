@@ -58,7 +58,7 @@ print(g(x).to_numpy())  # 19.44360582074637
 
 ## If you need gradients
 
-`jax.grad` through `dwax.pair` code differentiates `hi` and `lo` as two separate
+`jax.grad` through `dwax.pair` code works out the derivative in component-dtype
 floats, so the gradient of that part is only as accurate as the component dtype.
 If the gradient must be double-word too, write that part with `DoubleWord` under
 `quax.quaxify` instead. A `jax.custom_vjp` of your own on `(x.hi, x.lo)` does

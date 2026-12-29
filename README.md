@@ -92,7 +92,7 @@ Arithmetic (`+ - * /`, `sqrt`, integer powers, `abs`, `sign`, `max`, `min`),
 their inverses, `cbrt`, `erf`, `erfinv`, `gammaln`, `%`, `floor`, `ceil`,
 `round`, `clip`, comparisons, `sort`, `sum`, `prod` and `dot_general` (so `@`,
 `jnp.dot`, `jnp.einsum`), Cholesky and LU factorisation, triangular solves,
-`jnp.linalg.solve`, `inv` and `det`, the structural operations (reshape,
+`jnp.linalg.solve`, `inv`, `det` and `eigh`, the structural operations (reshape,
 transpose, broadcast, slicing, `pad`, `where`, `concatenate`, `stack`), and
 indexed updates (`.at[].set`, `.add`, `.multiply`, `.max`, ...). Any other
 primitive raises rather than silently rounding. The same code lowers inside

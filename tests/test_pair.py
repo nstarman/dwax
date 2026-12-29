@@ -167,6 +167,11 @@ def test_linalg_matches_doubleword(dtype):
     da, db = dwax.DoubleWord(*a), dwax.DoubleWord(*b)
     _same(jax.jit(pair.cholesky)(a), jax.jit(quax.quaxify(chol))(da))
     _same(jax.jit(pair.lu)(a)[0], jax.jit(quax.quaxify(jax.lax.linalg.lu))(da)[0])
+    eigh = ft.partial(jax.lax.linalg.eigh, symmetrize_input=False)
+    vectors, values = jax.jit(quax.quaxify(eigh))(da)
+    w, v = jax.jit(pair.eigh)(a)
+    _same(w, values)
+    _same(v, vectors)
     options = "left_side", "lower", "transpose_a", "unit_diagonal"
     # No two options are on in the same cases, so mixing them up shows.
     for on in (options[:2], options[1:3], options[3:]):
@@ -188,6 +193,8 @@ def test_linalg_checks_shapes():
         solve(dwax.DoubleWord(*one), jnp.ones((2, 1, 3)))
     with pytest.raises(ValueError, match="square"):
         pair.cholesky(pair.from_float(jnp.eye(3, 4)))
+    with pytest.raises(ValueError, match="square"):
+        pair.eigh(pair.from_float(jnp.eye(3, 4)))
 
 
 def test_batched_matmul():
@@ -321,6 +328,46 @@ def test_vmap_and_scan():
     )
 
 
+@pytest.mark.parametrize("a", ["dense", "diagonal", "repeated"])
+def test_eigh_derivative(a):
+    # A diagonal matrix needs no rotation, but its eigenvectors have a derivative.
+    x = np.random.default_rng(0).normal(size=(3, 3))
+    known = {"dense": x + x.T, "diagonal": np.diag([1.0, 2.0, 4.0])}
+    m = jnp.asarray(known.get(a, np.eye(3)), jnp.float32)
+    t = 5 - 4 * jnp.tril(jnp.ones_like(m))  # only the lower triangle is read
+
+    def loss(w, v):  # the same for either sign of an eigenvector
+        vectors = 0 if a == "repeated" else v[..., 0, 0] * v[..., 1, 0]
+        return jnp.sum(w**3) + jnp.sum(vectors)
+
+    def f(m):
+        w, v = pair.eigh(Pair(m, jnp.zeros_like(m)))
+        return loss(w.hi, v.hi)
+
+    ones = jnp.ones_like(m)
+    ref = jax.jvp(lambda m: loss(*jnp.linalg.eigh(m)), (m,), (ones,))[1]
+    np.testing.assert_allclose(jax.jvp(f, (m,), (t,))[1], ref, rtol=1e-5)
+    np.testing.assert_allclose(jnp.sum(jax.grad(f)(m) * t), ref, rtol=1e-5)
+    two = jnp.stack([m, 2 * m])
+    each = jnp.stack([jax.grad(f)(x) for x in two])
+    summed = jax.grad(lambda x: jnp.sum(jax.vmap(f)(x)))(two)
+    for got in (jax.vmap(jax.grad(f))(two), summed, jax.grad(f)(two)):
+        np.testing.assert_allclose(got, each, rtol=1e-5, atol=1e-4)
+
+
+def test_eigh_derivative_reads_lo():
+    # Only `lo` tells these eigenvalues apart: d(v00 v10) = -d(a10) / gap.
+    gap = 2.0**-30
+    a = Pair(jnp.eye(2), jnp.diag(jnp.asarray([0, gap], jnp.float32)))
+
+    def f(a):
+        v = pair.eigh(a)[1].hi
+        return v[0, 0] * v[1, 0]
+
+    for g in jax.grad(f)(a):
+        np.testing.assert_allclose(g[1, 0], -1 / gap, rtol=1e-6)
+
+
 def test_grad_is_component_precision():
     # grad differentiates hi and lo as two floats: the derivative is right to
     # component precision (DoubleWord gives double-word derivatives).
@@ -375,6 +422,17 @@ def test_kernel_interpret_matches_doubleword():
     want = quax.quaxify(_mix_jnp)(x)
     assert max_rel_err(dwax.DoubleWord(*got), to_dec(want)) < 1e-13
     _same(got, jax.jit(_mix)(p))
+
+
+def test_eigh_in_a_kernel():
+    x = np.random.default_rng(1).normal(size=(4, 4))
+    a = pair.from_float(x + x.T, jnp.float32)
+
+    def body(hi, lo, out_hi, out_lo):
+        out_hi[...], out_lo[...] = pair.eigh(Pair(hi[...], lo[...]))[1]
+
+    got = pl.pallas_call(body, out_shape=(a.hi, a.lo), interpret=True)(*a)
+    _same(Pair(*got), jax.jit(pair.eigh)(a)[1])
 
 
 ELEMENTARY = [

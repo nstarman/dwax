@@ -197,7 +197,8 @@ Two choices there matter:
   [Supported operations](../reference/supported.md), as far as the Pallas
   backend has lowerings for the primitives they use. On Mosaic GPU some are
   missing, and `acos`, `asin`, `atan`, `atan2`, `digamma`, `erfc`, `erfinv`,
-  `pow`, `rem` and `tan` raise. `integer_pow` works.
+  `pow`, `rem` and `tan` raise. `integer_pow` works. The matrix factorisations
+  and triangular solves run only in Pallas's interpreter (`interpret=True`).
 - dwax lowers its own `lax.optimization_barrier` and fusion fence as an identity
   in Triton and Mosaic TPU kernels, so they cost nothing there. `dwax.pair`
   functions use the same two guards. This applies to every kernel in the process

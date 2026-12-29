@@ -227,10 +227,10 @@ hyperbolic functions and their inverses, `erf`, `erfinv`, `gammaln`, sums and
 products, `@`/`einsum`, max/min, `sort`, cumulative sums, indexing,
 `.at[].set`/`.add`/`.multiply`/`.apply` and the control-flow primitives run. Not
 on a `DoubleWord` yet: functions without their own algorithm (the Bessel
-functions, `betainc`, ...), and part of `jnp.linalg`, such as `eigh`, `qr` and
-`svd`. These raise, by design. `solve`, `inv`, `det`, `cholesky`,
-`solve_triangular` and `norm` do run. Pass `solve` its matrix as a `DoubleWord`:
-a plain one is factored in plain precision, without an error.
+functions, `betainc`, ...), and part of `jnp.linalg`, such as `qr` and `eig`.
+These raise, by design. `solve`, `inv`, `det`, `cholesky`, `solve_triangular`,
+`eigh` and `norm` do run. Pass `solve` its matrix as a `DoubleWord`: a plain one
+is factored in plain precision, without an error.
 
 To get past a missing operation, in order of preference:
 

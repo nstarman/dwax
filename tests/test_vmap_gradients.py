@@ -38,6 +38,9 @@ OPS = {
     "matmul": lambda x: (x[:, None] * x) @ x,
     "cholesky": lambda x: jnp.linalg.cholesky(jnp.diag(x) + 4 * np.eye(3) + 1),
     "det": lambda x: jnp.linalg.det(jnp.diag(x) + 4 * np.eye(3) + 1),
+    # Squared, because `_loss` of the eigenvectors themselves is constant.
+    "eigh": lambda x: jnp.linalg.eigh(jnp.diag(x) + 1)[1] ** 2,
+    "eigvalsh": lambda x: jnp.linalg.eigvalsh(jnp.diag(x) + 1),
 }
 
 TRANSFORMS = {

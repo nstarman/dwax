@@ -30,6 +30,7 @@ __all__ = (
     "digamma",
     "div",
     "dot_general",
+    "eigh",
     "eq",
     "erf",
     "erfc",
@@ -89,7 +90,7 @@ from . import elementary, linalg, ops, special, transcendental
 from .convert import split_plain
 from .fence import fence
 from .kernels.config import resolve_impl
-from .ops import Pair
+from .ops import P, Pair
 
 Operand = Pair | ArrayLike
 
@@ -1118,6 +1119,45 @@ def cholesky(a: Pair, /) -> Pair:
 
     """
     return _unary(linalg.cholesky, a)
+
+
+@jax.custom_jvp
+def _eigh(a: Pair) -> tuple[Pair, Pair]:
+    v, w = linalg.eigh(a, lower=True, subset_by_index=None)
+    return fence(w), fence(v)
+
+
+@_eigh.defjvp
+def _eigh_jvp(primals: Any, tangents: Any) -> Any:
+    # Not through the loop, which skips the entries that are already zero.
+    (a,), (da,) = primals, tangents
+    w, v = _eigh(a)
+    low, eye = jnp.tril(da.hi + da.lo), jnp.eye(a.shape[-1], dtype=a.hi.dtype)
+    da = low + jnp.matrix_transpose(jnp.tril(low, -1))
+    turned = jnp.matrix_transpose(v.hi) @ da @ v.hi
+    hi, lo = (x[..., None, :] - x[..., None] for x in w)
+    dv = v.hi @ (turned * ((1 - eye) / (hi + lo + eye)))
+    dw = jnp.diagonal(turned, 0, -2, -1)
+    return (w, v), (P(dw), P(dv))
+
+
+def eigh(a: Pair, /) -> tuple[Pair, Pair]:
+    """Eigenvalues, ascending, and eigenvectors of a stack of symmetric matrices.
+
+    Reads the lower triangles only. The eigenvectors are the columns of the
+    second result, as in `jax.numpy.linalg.eigh`. A matrix that is not finite,
+    or that has not converged after 100 sweeps, gives NaNs.
+
+    Examples
+    --------
+    >>> from dwax import pair
+    >>> import numpy as np
+    >>> w, _ = pair.eigh(pair.from_float(np.array([[2.0, 1.0], [1.0, 2.0]])))
+    >>> pair.to_numpy(w)
+    array([1., 3.])
+
+    """
+    return _eigh(_operand(a, _dtype(a)))
 
 
 def lu(a: Pair, /) -> tuple[Pair, jax.Array, jax.Array]:
