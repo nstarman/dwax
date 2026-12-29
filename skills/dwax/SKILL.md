@@ -229,7 +229,8 @@ products, `@`/`einsum`, max/min, `sort`, cumulative sums, indexing,
 on a `DoubleWord` yet: functions without their own algorithm (the Bessel
 functions, `betainc`, ...), and part of `jnp.linalg`, such as `eigh`, `qr` and
 `svd`. These raise, by design. `solve`, `inv`, `det`, `cholesky`,
-`solve_triangular` and `norm` do run.
+`solve_triangular` and `norm` do run. Pass `solve` its matrix as a `DoubleWord`:
+a plain one is factored in plain precision, without an error.
 
 To get past a missing operation, in order of preference:
 

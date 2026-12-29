@@ -58,6 +58,13 @@ shown in angle brackets, as `<mode>`.
 :   **When.** The third derivative of `gammaln`, or the second of `digamma`,
     taken outside `quaxify`.
 
+``Outside `quaxify`, dwax cannot differentiate a linear solve with respect to its matrix, as a second derivative of `slogdet` does. Take every derivative inside, as in `quaxify(jax.hessian(f))`.``
+:   **When.** The gradient of `jnp.linalg.slogdet` is taken outside
+    `quax.quaxify` and differentiated again. A second derivative that starts
+    with `jax.jvp` raises an `AttributeError` about `_sub` instead.
+    **Cause.** quax would lose part of the derivative there and give a zero.
+    **Fix.** Put every derivative inside, as in `quaxify(jax.hessian(f))`.
+
 ## `DoubleInt`
 
 ### `RuntimeError`

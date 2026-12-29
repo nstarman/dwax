@@ -36,6 +36,12 @@ _add_any_p: Any = getattr(
     importlib.import_module("jax._src.ad_util"), "add_jaxvals_p", None
 )
 
+# quax's own rule for `lax.custom_linear_solve`; private too. Without it a solve
+# fails, which is better than losing its derivative.
+_linear_solve: Any = getattr(
+    importlib.import_module("quax._primitives"), "linear_solve_quax", None
+)
+
 Operand = DoubleWord | ArrayLike
 
 
@@ -618,6 +624,23 @@ def triangular_solve_dw(a: Operand, b: Operand, /, **params: Any) -> DoubleWord 
     return DoubleWord(
         prims.linalg_bind(prim, _lift(a, dtype), _lift(b, dtype), **params)
     )
+
+
+@quax.register(lax.linear_solve_p)
+def linear_solve_dw(*args: Operand, const_lengths: Any, jaxprs: Any) -> list[Any]:
+    xs = _linear_solve(*args, const_lengths=const_lengths, jaxprs=jaxprs)
+    # The constants of `matvec`, which come first, are the matrix.
+    matrix = [
+        a.leaf if isinstance(a, DoubleWord) else a
+        for a in args[: const_lengths.matvec]
+        if isinstance(a, DoubleWord) or jnp.issubdtype(jnp.result_type(a), jnp.floating)
+    ]
+    return [
+        DoubleWord(prims.solution_of(x.leaf, *matrix))
+        if isinstance(x, DoubleWord)
+        else x
+        for x in xs
+    ]
 
 
 # ---------------------------------------------------------------------------

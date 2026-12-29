@@ -2,14 +2,14 @@
 """Small dense linear algebra on ``(hi, lo)`` pairs.
 
 The implementations (the ``expand`` rules) behind `dwax._src.prims.Linalg`;
-nothing here knows about hijax or quax. Each works on a stack of matrices,
-``(..., n, n)``, with a `jax.lax.fori_loop` over the ``n`` columns (or rows), so
-the graph and the compile time grow only slowly with ``n``.
+nothing here knows about hijax or quax. Each works on a stack of matrices, with
+a `jax.lax.fori_loop` over the ``n`` columns (or rows), so the graph and the
+compile time grow only slowly with ``n``.
 
-Inner products are double-word products summed pairwise, so the classical
-backward-error bounds (Higham, *Accuracy and Stability of Numerical Algorithms*,
-2nd ed., SIAM 2002, chapters 8 to 10) hold with the unit roundoff replaced by a
-small multiple of ``u**2``.
+Inner products are double-word products summed pairwise, and the updates of LU
+are double-word too, so the classical backward-error bounds (Higham, *Accuracy
+and Stability of Numerical Algorithms*, 2nd ed., SIAM 2002, chapters 8 to 10)
+hold with the unit roundoff replaced by a small multiple of ``u**2``.
 """
 
 __all__ = ("cholesky", "lu", "triangular_solve")

@@ -20,6 +20,8 @@ There are few kinds of primitive:
 - `Sum` and `Matmul`: the reductions, where the Pallas kernels plug in.
 - `Linalg`: the `jax.lax.linalg` primitives, by the algorithms in
   `dwax._src.linalg` and JAX's own derivative rules.
+- `SolutionOf`: the identity on the solution of a linear solve, whose derivative
+  with respect to the matrix raises.
 """
 
 # One short class per primitive: long, but flat.
@@ -35,6 +37,7 @@ __all__ = (
     "one_minus_square",
     "pack",
     "reduce_sum",
+    "solution_of",
     "to_float",
     "unpack",
 )
@@ -46,6 +49,7 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 from jax.extend.core import Primitive
+from jax.interpreters import ad
 from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
 from . import elementary, linalg, ops, special, transcendental
@@ -973,6 +977,8 @@ class Linalg(HiPrim):
         return _quaxed(lambda *xs: jax.vjp(self._bind, *xs), *args)
 
     def vjp_bwd_retval(self, f_vjp: Any, g: Any) -> Any:
+        # Mapped over `out_aval`, as a symbolic zero is a pytree with no leaves.
+        g = jax.tree.map(lambda _, t: instantiate_zeros(t), self.out_aval, g)
         return _quaxed(lambda f, g: f(g), f_vjp, g)
 
     def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
@@ -994,3 +1000,56 @@ class Linalg(HiPrim):
 def linalg_bind(prim: Primitive, *args: DW, **params: Any) -> Any:
     """Apply a `jax.lax.linalg` primitive to `DW` operands."""
     return Linalg(prim, _freeze(params), *map(_ty, args))(*args)
+
+
+class SolutionOf(HiPrim):
+    """The solution ``x`` of a linear solve, tied to the matrix it came from.
+
+    The value is ``x``, and the derivative with respect to the matrix raises.
+    Outside `quaxify`, quax keeps that derivative in a `jax.custom_jvp`, which
+    JAX drops inside another derivative: it would be zero, without an error.
+    """
+
+    def __init__(self, x_aval: Any, *matrix_avals: Any) -> None:
+        self.in_avals = (x_aval, *matrix_avals)
+        self.out_aval = x_aval
+        self.params: dict[str, Any] = {}
+        super().__init__()
+
+    def expand(self, x: Any, *matrix: Any) -> Any:
+        return x
+
+    def _check(self, nonzero: Any) -> None:
+        if any(nonzero):
+            msg = (
+                "Outside `quaxify`, dwax cannot differentiate a linear solve with "
+                "respect to its matrix, as a second derivative of `slogdet` does. "
+                "Take every derivative inside, as in `quaxify(jax.hessian(f))`."
+            )
+            raise NotImplementedError(msg)
+
+    def jvp(self, primals: Any, tangents: Any) -> Any:
+        t, *rest = tangents
+        self._check(not isinstance(r, ad.Zero) for r in rest)
+        return self(*primals), self(instantiate_zeros(t), *primals[1:])
+
+    def vjp_fwd(self, nzs_in: Any, x: Any, *matrix: Any) -> Any:
+        self._check(nzs_in[1:])
+        return self(x, *matrix), matrix
+
+    def vjp_bwd_retval(self, matrix: Any, g: Any) -> Any:
+        zeros = map(_zero_like, self.in_avals[1:])
+        return self(instantiate_zeros(g), *matrix), *zeros
+
+    def transpose(self, out_ct: Any, x: Any, *matrix: Any) -> None:
+        x.accum(self(instantiate_zeros(out_ct), *matrix))
+
+    def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
+        size = axis_data.size
+        args = [_to_leading(a, d, size) for a, d in zip(args, dims, strict=True)]
+        return solution_of(*args), DWSpec()
+
+
+def solution_of(x: Any, *matrix: Any) -> Any:
+    """Tie the solution `x` of a linear solve to its matrix; see `SolutionOf`."""
+    return SolutionOf(_ty(x), *map(_ty, matrix))(x, *matrix)

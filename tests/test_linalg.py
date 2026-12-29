@@ -72,26 +72,19 @@ def _dec_cholesky(a):
     return low
 
 
-def _dec_lu(a):
-    """Packed factors and permutation of one Decimal matrix, partial pivoting."""
-    a, perm = a.copy(), list(range(len(a)))
-    for k in range(min(a.shape)):
-        p = max(range(k, len(a)), key=lambda i: abs(a[i, k]))
-        a[[k, p]], perm[k], perm[p] = a[[p, k]], perm[p], perm[k]
-        for i in range(k + 1, len(a)):
-            a[i, k] /= a[k, k]
-            a[i, k + 1 :] -= a[i, k] * a[k, k + 1 :]
-    return a, perm
-
-
 def _dec_lu_solve(a, b):
-    """The packed factors, ``a^-1 b`` and ``det(a)``."""
-    packed, perm = _dec_lu(a)
-    n = len(a)
-    odd = sum(perm[i] > perm[j] for i in range(n) for j in range(i, n)) % 2
-    low = np.where(np.tri(n, k=-1, dtype=bool), packed, np.eye(n, dtype=int) * D(1))
-    x = _dec_solve(packed, _dec_solve(low, b[perm]), lower=False)
-    return packed, x, np.array([(-1) ** odd * np.diag(packed).prod()])
+    """The packed factors, ``a^-1 b`` and ``det(a)``, with partial pivoting."""
+    ab, n, det = np.hstack([a, b]), len(a), D(1)
+    for k in range(n):
+        p = max(range(k, n), key=lambda i: abs(ab[i, k]))
+        if p != k:
+            ab[[k, p]], det = ab[[p, k]], -det
+        det *= ab[k, k]
+        for i in range(k + 1, n):
+            ab[i, k] /= ab[k, k]
+            ab[i, k + 1 :] -= ab[i, k] * ab[k, k + 1 :]
+    packed = ab[:, :n]
+    return packed, _dec_solve(packed, ab[:, n:], lower=False), np.array([det])
 
 
 def _assert_small(residual, scale, bound):
@@ -235,20 +228,19 @@ def test_lu_backward_error(dtype, shape):
 
 
 def test_solve_inv_det_ill_conditioned(dtype):
-    # The Hilbert matrix with its rows reversed, so that LU has to pivot.
+    # The Hilbert matrix with its rows moved, so that LU swaps an odd number of them.
     n, cond = (8, 1.6e10) if dtype == jnp.float32 else (13, 1.8e18)
     i = np.arange(n)
-    a = 1 / DoubleWord(jnp.asarray(np.add.outer(i[::-1], i) + 1, dtype))
+    a = 1 / DoubleWord(jnp.asarray(np.add.outer(np.r_[i[:1:-1], i[:2]], i) + 1, dtype))
     b = _dw(np.ones((n, 1)), dtype)
 
     @_jit
     def f(a, b):
         return jnp.linalg.solve(a, b), jnp.linalg.inv(a), jnp.linalg.det(a)
 
-    eye = np.eye(n, dtype=int) * D(1)
-    _, x, det = _dec_lu_solve(to_dec(a), to_dec(b))
-    _, inv, _ = _dec_lu_solve(to_dec(a), eye)
-    for got, ref in zip(f(a, b), (x, inv, det), strict=True):
+    rhs = np.hstack([to_dec(b), np.eye(n, dtype=int) * D(1)])
+    _, x, det = _dec_lu_solve(to_dec(a), rhs)
+    for got, ref in zip(f(a, b), (x[:, :1], x[:, 1:], det), strict=True):
         _assert_small(to_dec(got) - ref, abs(ref).max(), C * n * cond * U2[dtype])
 
 
@@ -313,6 +305,7 @@ def _quotient(f, args, dirs):
 def _derivative_args(dtype):
     """A matrix and a right-hand side, then a direction for each."""
     rng = np.random.default_rng(7)
+    # `jnp.linalg.det` goes through LU only for matrices larger than 3x3.
     arrays = _spd(rng, (4, 4), 10.0), *(rng.normal(size=(4, n)) for n in (2, 4, 2))
     a, b, da, db = (_dw(x, dtype, rng) for x in arrays)
     return (a, b), (da, db)
@@ -366,6 +359,24 @@ def test_grad(dtype, case, remat):
             _assert_small(to_dec(g) - ref, abs(ref).max(), TOL[dtype])
 
 
+@pytest.mark.parametrize(
+    "f",
+    [lambda a: lax.linalg.triangular_solve(a, a), lambda a: lax.linalg.lu(a)[0]],
+    ids=["triangular_solve", "lu"],
+)
+def test_grad_stopped(f):
+    # A backward rule that returns None reaches ours as a symbolic zero.
+    stop = jax.custom_vjp(lambda x: x)
+    stop.defvjp(lambda x: (x, None), lambda _, g: (None,))
+    (a, _), _ = _derivative_args(jnp.float32)
+
+    def loss(a):
+        out = stop(quax.quaxify(f)(a))
+        return quax.quaxify(lambda x, y: jnp.sum(x) + jnp.sum(y))(out, a).hi
+
+    assert (to_dec(jax.grad(loss)(a)) == 1).all()
+
+
 def test_linear_in_b(dtype):
     (a, b), (_, y) = _derivative_args(dtype)
     solve = quax.quaxify(_solve_lower)
@@ -379,7 +390,9 @@ def test_linear_in_b(dtype):
     _assert_small(to_dec(got) - ref, abs(ref).max(), TOL[dtype])
 
 
-def test_second_derivative():
+@pytest.mark.parametrize("case", _CASES)
+def test_second_derivative(case):
+    f, dec_f = _CASES[case]
     dtype = jnp.float32
     args, dirs = _derivative_args(dtype)
 
@@ -389,14 +402,14 @@ def test_second_derivative():
 
     def along(args, dirs):  # reverse over forward, both outside `quaxify`
         def slope(*args):
-            return total(jax.jvp(quax.quaxify(_solves), args, dirs)[1]).hi
+            return total(jax.jvp(quax.quaxify(f), args, dirs)[1]).hi
 
         grads = jax.grad(slope, (0, 1))(*args)
         return quax.quaxify(lambda g, d: total([*map(jnp.multiply, g, d)]))(grads, dirs)
 
     dec, dec_dirs = [*map(to_dec, args)], [*map(to_dec, dirs)]
     (ref,) = _quotient(
-        lambda *x: [sum(t.sum() for t in _quotient(_dec_solves, x, dec_dirs))],
+        lambda *x: [sum(t.sum() for t in _quotient(dec_f, x, dec_dirs))],
         dec,
         dec_dirs,
     )
@@ -429,6 +442,51 @@ def test_solve_inv_derivatives(dtype):
     # Outside `quaxify`, quax's rule for the solve subtracts tangents, which raises.
     with pytest.raises(AttributeError, match="_sub"):
         jax.jvp(quax.quaxify(total), args, dirs)
+
+
+def test_slogdet_derivatives(dtype):
+    (a, _), (v, _) = _derivative_args(dtype)
+
+    def logdet(a):
+        return jnp.linalg.slogdet(a)[1]
+
+    def inside(a, v):
+        slope, bend = jax.jvp(jax.grad(logdet), (a,), (v,))
+        return jnp.sum(slope * v), jnp.sum(bend * v)
+
+    @jax.jit
+    def along(a, v):
+        slope = jax.grad(lambda a: quax.quaxify(logdet)(a).hi)(a)
+        outside = quax.quaxify(lambda g, v: jnp.sum(g * v))(slope, v)
+        return *quax.quaxify(inside)(a, v), outside
+
+    y = _dec_lu_solve(to_dec(a), to_dec(v))[1]  # a^-1 v
+    first, second = y.trace(), -(y @ y).trace()
+    for got, ref in zip(along(a, v), (first, second, first), strict=True):
+        _assert_small(to_dec(got) - ref, abs(ref), 10 * TOL[dtype])
+
+
+def test_slogdet_second_derivatives_outside():
+    # quax's rule for the solve would give zeros here, so ours raises.
+    (a, _), (v, _) = _derivative_args(jnp.float32)
+    c = DoubleWord(jnp.float32(3.0))
+    scaled = quax.quaxify(lambda a, c: c * jnp.linalg.slogdet(a)[1])
+    slope = jax.grad(lambda a, c: scaled(a, c).hi)
+    total = quax.quaxify(lambda g, v: jnp.sum(g * v))
+
+    def along(a, c):
+        return total(slope(a, c), v).hi
+
+    for run in (along, jax.jit(along)):
+        with pytest.raises(NotImplementedError, match="Outside `quaxify`"):
+            jax.grad(run)(a, c)
+        with pytest.raises(NotImplementedError, match="Outside `quaxify`"):
+            jax.jvp(ft.partial(run, c=c), (a,), (v,))
+    # The slope is linear in `c`, and a derivative in `c` alone still works.
+    ref = _dec_lu_solve(to_dec(a), to_dec(v))[1].trace()
+    forward = jax.jvp(ft.partial(slope, a), (c,), (DoubleWord(jnp.float32(1.0)),))[1]
+    for got in (jax.grad(along, 1)(a, c), total(forward, v)):
+        _assert_small(to_dec(got) - ref, abs(ref), 10 * TOL[jnp.float32])
 
 
 def test_float32_words_under_x64():
@@ -477,19 +535,24 @@ def test_vmap(dtype):
     assert (half[0] == ref[0]).all()
 
 
-@pytest.mark.parametrize("f", [lax.linalg.lu], ids=["lu"])
-def test_vmap_several_outputs(f):
+def test_vmap_solve():
+    rng = np.random.default_rng(12)
+    a = _dw(rng.normal(size=(4, 3, 3)), jnp.float32, rng)
+    b = _dw(rng.normal(size=(4, 3, 2)), jnp.float32, rng)
+    solve = quax.quaxify(jnp.linalg.solve)
+    one = jax.vmap(solve, in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=4)
+    assert (to_dec(one(a, b)) == to_dec(solve(a, b))).all()
+
+
+def test_vmap_lu():
     rng = np.random.default_rng(11)
-    a = _dw(_spd(rng, (4, 3, 3), 10.0), jnp.float32, rng)
-    several = quax.quaxify(lambda a: list(f(a)))
-    stacked = jax.jit(several)(a)
-    axes = [dwax.MAPPED if isinstance(x, DoubleWord) else 0 for x in stacked]
-    one = jax.vmap(several, in_axes=dwax.MAPPED, out_axes=axes, axis_size=4)
-    for got, ref in zip(jax.jit(one)(a), stacked, strict=True):
-        if isinstance(ref, DoubleWord):
-            np.testing.assert_array_equal(got.lo, ref.lo)
-            got, ref = got.hi, ref.hi  # noqa: PLW2901
-        np.testing.assert_array_equal(got, ref)
+    a = _dw(rng.normal(size=(4, 3, 3)), jnp.float32, rng)
+    lu = quax.quaxify(lambda a: list(lax.linalg.lu(a)))
+    axes = [dwax.MAPPED, 0, 0]  # the pivots and the permutation are plain arrays
+    one = jax.vmap(lu, in_axes=dwax.MAPPED, out_axes=axes, axis_size=4)
+    (got, *got_ints), (ref, *ref_ints) = jax.jit(one)(a), jax.jit(lu)(a)
+    assert (to_dec(got) == to_dec(ref)).all()
+    np.testing.assert_array_equal(got_ints, ref_ints)
 
 
 # ---------------------------------------------------------------------------
