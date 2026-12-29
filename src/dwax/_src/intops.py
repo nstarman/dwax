@@ -306,7 +306,7 @@ def integer_pow(x: IPair, n: int) -> IPair:
     while n:
         if n & 1:
             acc = mul(acc, base)
-        n >>= 1
+        n = n >> 1  # `>>=` would halve a caller's NumPy exponent in place
         if n:
             base = mul(base, base)
     return acc
