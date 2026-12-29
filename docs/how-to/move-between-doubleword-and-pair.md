@@ -61,7 +61,9 @@ print(g(x).to_numpy())  # 19.44360582074637
 `jax.grad` through `dwax.pair` code differentiates `hi` and `lo` as two separate
 floats, so the gradient of that part is only as accurate as the component dtype.
 If the gradient must be double-word too, write that part with `DoubleWord` under
-`quax.quaxify` instead.
+`quax.quaxify` instead. A `jax.custom_vjp` of your own on `(x.hi, x.lo)` does
+not help: the cotangent of `x` is the one your rule returns for `x.hi`, and the
+one for `x.lo` is ignored.
 [Three layers](../explanation/design.md#three-layers-eft-pair-and-doubleword)
 explains why.
 
