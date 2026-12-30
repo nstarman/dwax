@@ -211,3 +211,12 @@ def test_debug_nans_raises_the_usual_error_under_checkpoint():
 
     with jax.debug_nans(True), pytest.raises(FloatingPointError):
         jax.checkpoint(f)(jnp.array([1.0, 4.0], jnp.float32))
+
+
+@pytest.mark.parametrize("n", [0, np.uint8(0)])
+def test_gradient_of_the_zeroth_power(dtype, n):
+    # 0 everywhere, also at 0, as in JAX.
+    x = DoubleWord(jnp.array([0.0, 2.0], dtype))
+    f = quax.quaxify(lambda x: lax.integer_pow(x, n))
+    np.testing.assert_array_equal(jax.grad(lambda x: jnp.sum(f(x).hi))(x).hi, 0)
+    np.testing.assert_array_equal(jax.jvp(f, (x,), (x,))[1].hi, 0)
