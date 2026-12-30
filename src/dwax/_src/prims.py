@@ -454,7 +454,8 @@ class Elementwise(HiPrim):
             case "atanh":
                 return div(t[0], one_minus_square(x))
             case "cbrt":
-                return div(mul(out, t[0]), _scale(x, 3))
+                third = _full_like(x, transcendental.third_words(_ty(x).dtype))
+                return div(mul(mul(out, third), t[0]), x)  # `3 * x` can overflow
             case "rsqrt":
                 return div(mul(out, t[0]), _scale(x, -2))
             case "sqrt":
@@ -586,12 +587,13 @@ def _ones_like(x: DW) -> DW:
     return pack(jnp.ones(aval.shape, aval.dtype), jnp.zeros(aval.shape, aval.dtype))
 
 
-def _ln2_like(x: DW) -> DW:
+def _full_like(x: DW, words: tuple[Any, Any]) -> DW:
     aval = _ty(x)
-    hi, lo = transcendental.ln2_words(aval.dtype)
-    return pack(
-        jnp.full(aval.shape, hi, aval.dtype), jnp.full(aval.shape, lo, aval.dtype)
-    )
+    return pack(*(jnp.full(aval.shape, w, aval.dtype) for w in words))
+
+
+def _ln2_like(x: DW) -> DW:
+    return _full_like(x, transcendental.ln2_words(_ty(x).dtype))
 
 
 def _scale(x: DW, c: int) -> DW:

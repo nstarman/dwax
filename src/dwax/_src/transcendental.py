@@ -367,6 +367,12 @@ def ln2_words(dtype: Any) -> tuple[Any, Any]:
     return hi, lo
 
 
+def third_words(dtype: Any) -> tuple[Any, Any]:
+    """``1 / 3`` as two words of `dtype`, most significant first."""
+    hi, lo, *_ = _words("0." + 60 * "3", dtype, 2)
+    return hi, lo
+
+
 @functools.cache
 def _inv_ln2() -> str:
     with localcontext() as ctx:
