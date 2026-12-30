@@ -164,3 +164,12 @@ def test_integer_pow_leaves_a_numpy_exponent_alone(cls, jit):
         f = quax.quaxify(lambda a: lax.integer_pow(a, n))  # new, so jit retraces
         assert (jax.jit(f) if jit else f)(x).to_numpy() == 243
         assert n == 5
+
+
+@pytest.mark.parametrize("n", [0, np.uint8(0)])
+def test_gradient_of_the_zeroth_power(dtype, n):
+    # 0 everywhere, also at 0, as in JAX.
+    x = DoubleWord(jnp.array([0.0, 2.0], dtype))
+    f = quax.quaxify(lambda x: lax.integer_pow(x, n))
+    np.testing.assert_array_equal(jax.grad(lambda x: jnp.sum(f(x).hi))(x).hi, 0)
+    np.testing.assert_array_equal(jax.jvp(f, (x,), (x,))[1].hi, 0)

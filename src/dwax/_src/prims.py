@@ -461,6 +461,8 @@ class Elementwise(HiPrim):
                 return div(t[0], add(out, out))
             case "ipow":
                 n = self.n
+                if n == 0:  # not 0 * x**-1, which is NaN at 0
+                    return _zero_like(_ty(x))
                 return t[0] if n == 1 else mul(_scale(integer_pow(x, n - 1), n), t[0])
             case "max" | "min":
                 take_x = compare("ge" if op == "max" else "le", x, primals[1])
