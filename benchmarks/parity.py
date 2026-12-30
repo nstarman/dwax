@@ -28,6 +28,8 @@ Environment switches (all optional):
 - ``DWAX_PARITY_ORBITS``, ``DWAX_PARITY_STEPS``: leapfrog size (256, 1000).
 - ``DWAX_PARITY_PALLAS_N``: points in the Pallas workload (1024; a multiple
   of 128). On CPU the kernel runs in Pallas's interpreter, so keep it small.
+  The Pallas row also runs ``dwax.pair`` (the plain-array API, no quax) in
+  the kernel.
 - ``DWAX_PARITY_REPEAT``: timing repeats, best taken (10).
 - ``DWAX_PARITY_ONLY``: comma-separated substrings; run matching rows only.
 - ``DWAX_PARITY_DEBUG``: print the traceback of an unsupported row.
@@ -53,6 +55,7 @@ import quax  # noqa: E402
 from jax import lax  # noqa: E402
 
 import dwax  # noqa: E402
+from dwax import pair  # noqa: E402
 
 F32, F64 = jnp.float32, jnp.float64
 ENV = os.environ.get
@@ -208,6 +211,53 @@ def mix(x: Any, y: Any, z: Any) -> Any:
         + jnp.clip(z, -1, 1)
         + jnp.where(x < y, x, y) ** 3 / jnp.sqrt(jnp.abs(z) + 1)
     )
+
+
+def pair_body(p: Any, x: Any, y: Any, z: Any) -> Any:
+    """`nfw_mn_accel` and `mix` written in `dwax.pair` calls (no quax)."""
+    a, s, m, d = pair.add, pair.sub, pair.mul, pair.div
+    gm, rs, iq2, gmd, ad, bd = p
+    r = pair.sqrt(a(a(m(x, x), m(y, y)), m(m(z, z), iq2)))
+    u = d(r, rs)
+    g = d(s(pair.log1p(u), d(u, a(u, 1))), m(u, u))
+    dpr = d(m(gm, g), m(m(rs, rs), r))
+    zz = pair.sqrt(a(m(z, z), m(bd, bd)))
+    azz = a(ad, zz)
+    d2 = a(a(m(x, x), m(y, y)), m(azz, azz))
+    gd = d(gmd, m(d2, pair.sqrt(d2)))
+    w = pair.where(pair.lt(x, y), x, y)
+    mx = a(
+        a(
+            s(
+                a(
+                    a(
+                        a(m(pair.sin(x), pair.cos(y)), pair.exp(d(z, 10))),
+                        pair.log(a(pair.abs(x), 1)),
+                    ),
+                    pair.maximum(x, y),
+                ),
+                pair.floor(z),
+            ),
+            pair.minimum(pair.maximum(z, -1), 1),
+        ),
+        d(pair.integer_pow(w, 3), pair.sqrt(a(pair.abs(z), 1))),
+    )
+    return (
+        pair.neg(a(m(dpr, x), m(gd, x))),
+        pair.neg(a(m(dpr, y), m(gd, y))),
+        pair.neg(a(m(m(dpr, z), iq2), d(m(m(gd, z), azz), zz))),
+        mx,
+    )
+
+
+# dwax's plain-array API inside the kernel: the Pallas row only.
+PAIR = Impl(
+    "dwax.pair",
+    pair.from_float,
+    lambda v: np.float64(v.hi) + np.float64(v.lo),
+    _ident,
+    pair.Pair,
+)
 
 
 def kdk(accel: Callable[..., Any], h: float, n: int, x: Any, v: Any) -> Any:
@@ -404,7 +454,11 @@ def pallas_row(impl: Impl, rng: np.random.Generator) -> tuple[Any, dict[str, Any
             mk = impl.make
             p = tuple(mk(f_ref[0, i], f_ref[1, i]) for i in range(6))
             x = [mk(x_ref[0, d, :], x_ref[1, d, :]) for d in range(3)]
-            out = impl.wrap(body)(p, *x)
+            if impl is PAIR:
+                with dwax.precision(checks="none"):
+                    out = pair_body(p, *x)
+            else:
+                out = impl.wrap(body)(p, *x)
             for d in range(4):
                 o_ref[0, d, :], o_ref[1, d, :] = out[d].hi, out[d].lo
 
@@ -563,7 +617,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
 
     if keep("pallas"):
         name, ref = "pallas " + ("triton" if ON_GPU else "interpret"), None
-        for impl in impls:
+        for impl in (*impls, PAIR):
             r = guarded(
                 name, impl, ft.partial(pallas_row, impl, np.random.default_rng(2))
             )
