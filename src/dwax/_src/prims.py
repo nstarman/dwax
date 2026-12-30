@@ -11,7 +11,7 @@ There are few kinds of primitive:
 - `Pack` / `Unpack`: between a `DW` and its two component arrays.
 - `Cast` / `ToFloat`: to other component dtypes, and to a wider plain float.
 - `Elementwise`: the arithmetic (``add``, ``mul``, ``div``, ``sqrt``, ...).
-- `Compare`: the six comparisons, to plain booleans.
+- `Compare`: the comparisons, to plain booleans.
 - `Linear`: any `jax.lax` primitive that only moves values around (reshape,
   transpose, broadcast, slices, select, concatenate, pad, ...). These are
   linear and act on ``hi`` and ``lo`` independently, so one generic primitive
@@ -701,7 +701,7 @@ def integer_pow(x: DW, n: int) -> DW:
 
 
 class Compare(HiPrim):
-    """``x <op> y`` for a comparison ``op`` in lt, le, gt, ge, eq, ne."""
+    """``x <op> y`` for a comparison ``op`` in lt, le, gt, ge, eq, ne, lt_to, ..."""
 
     def __init__(self, op: str, x_aval: DWTy, y_aval: DWTy) -> None:
         self.in_avals = (x_aval, y_aval)

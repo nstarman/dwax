@@ -67,7 +67,7 @@ The hijax primitives are few and general:
 - `Elementwise(op)`: arithmetic, `sqrt`, `abs`, `sign`, `max`/`min`, integer
   powers, and the elementary functions. Its derivative rules are written in
   double-word arithmetic, so a gradient is as accurate as a value.
-- `Compare(op)`: the six comparisons, returning `bool`.
+- `Compare(op)`: the comparisons, returning `bool`.
 - `Linear(prim)`: any structural primitive (reshape, transpose, slice, pad,
   concatenate, `where`, ...), applied to `hi` and `lo` separately. Its transpose
   comes from the array primitive's own.

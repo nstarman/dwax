@@ -197,12 +197,10 @@ def ne_di(x: IPair, y: IPair, **_: Any) -> Array:
 
 
 # Total-order comparisons (`jnp.searchsorted`, `jnp.digitize`): for integers,
-# the ordinary order. Private, so looked up softly.
-_lax_internal = importlib.import_module("jax._src.lax.lax")
-for _name, _rule in [("lt_to_p", lt_di), ("le_to_p", le_di), ("eq_to_p", eq_di)]:
-    _total_order_p = getattr(_lax_internal, _name, None)
-    if _total_order_p is not None:
-        quax.register(_total_order_p, unwrap=DoubleInt)(_rule)
+# the ordinary order.
+quax.register(lax.lt_to_p, unwrap=DoubleInt)(lt_di)
+quax.register(lax.le_to_p, unwrap=DoubleInt)(le_di)
+quax.register(lax.eq_to_p, unwrap=DoubleInt)(eq_di)
 
 
 # ---------------------------------------------------------------------------

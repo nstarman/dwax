@@ -439,10 +439,18 @@ _CMP = {
     "ge": jax.lax.ge,
     "eq": jax.lax.eq,
     "ne": jax.lax.ne,
+    "lt_to": jax.lax.lt_to_p.bind,
+    "le_to": jax.lax.le_to_p.bind,
+    "eq_to": jax.lax.eq_to_p.bind,
 }
 
 
 def compare(op: str, x: Pair, y: Pair) -> jax.Array:
-    """Compare normalised pairs: ``hi`` decides unless the ``hi`` are equal."""
-    fn = _CMP[op]
-    return jnp.where(x.hi == y.hi, fn(x.lo, y.lo), fn(x.hi, y.hi))
+    """Compare normalised pairs: ``hi`` decides unless the ``hi`` are equal.
+
+    The ``_to`` ones are the total orders: ``-0 < 0``, and a NaN has a place at
+    an end. That is about ``hi``. The sign of a zero ``lo`` means nothing.
+    """
+    lo_op = op.removesuffix("_to")
+    same = x.hi == y.hi if op == lo_op else _CMP["eq_to"](x.hi, y.hi)
+    return jnp.where(same, _CMP[lo_op](x.lo, y.lo), _CMP[op](x.hi, y.hi))

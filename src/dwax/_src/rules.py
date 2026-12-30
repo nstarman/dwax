@@ -172,6 +172,22 @@ def ne_dw(x: DW, y: DW, /, **_: Any) -> Array:
     return prims.compare("ne", x, y)
 
 
+# The total orders, which `jnp.searchsorted` compares with.
+@quax.register(lax.lt_to_p, unwrap=DoubleWord)
+def lt_to_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("lt_to", x, y)
+
+
+@quax.register(lax.le_to_p, unwrap=DoubleWord)
+def le_to_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("le_to", x, y)
+
+
+@quax.register(lax.eq_to_p, unwrap=DoubleWord)
+def eq_to_dw(x: DW, y: DW, /, **_: Any) -> Array:
+    return prims.compare("eq_to", x, y)
+
+
 @quax.register(lax.neg_p, unwrap=DoubleWord)
 def neg_dw(x: DW, /, **_: Any) -> DW:
     return prims.elementwise("neg", x)
