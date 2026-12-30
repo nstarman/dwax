@@ -220,3 +220,40 @@ def test_gradient_of_the_zeroth_power(dtype, n):
     f = quax.quaxify(lambda x: lax.integer_pow(x, n))
     np.testing.assert_array_equal(jax.grad(lambda x: jnp.sum(f(x).hi))(x).hi, 0)
     np.testing.assert_array_equal(jax.jvp(f, (x,), (x,))[1].hi, 0)
+
+
+@pytest.mark.parametrize("accuracy", ["accurate", "sloppy"])
+def test_division_of_special_values(dtype, accuracy):
+    v = jnp.array([0.0, -0.0, 1, -2, jnp.inf, -jnp.inf, jnp.nan], dtype)
+    x, y = (a.ravel() for a in jnp.meshgrid(v, v))
+    with dwax.precision(accuracy=accuracy):
+        for out in (
+            jax.jit(quax.quaxify(jnp.divide))(DoubleWord(x), DoubleWord(y)),
+            jax.jit(dwax.pair.div)(dwax.pair.Pair(x, jnp.zeros_like(x)), y),
+        ):
+            np.testing.assert_array_equal(out.hi, x / y)
+            np.testing.assert_array_equal(
+                jnp.signbit(out.hi)[x / y == 0], jnp.signbit(x / y)[x / y == 0]
+            )
+            np.testing.assert_array_equal(out.lo, 0)
+
+
+def test_gradient_that_divides_by_infinity(dtype):
+    y = DoubleWord(jnp.array([jnp.inf, -jnp.inf], dtype))
+
+    def f(y):
+        return jnp.sum(1 / y)
+
+    for g in (quax.quaxify(jax.grad(f)), jax.grad(lambda y: quax.quaxify(f)(y).hi)):
+        np.testing.assert_array_equal(g(y).hi, 0)
+
+    # The derivatives of these divide by a number that overflows.
+    x = DoubleWord(jnp.array([1, -1], dtype) * jnp.finfo(dtype).max ** 0.6)
+    for f in (jnp.tanh, jnp.arctan):
+        g = jax.grad(lambda x, f=f: jnp.sum(quax.quaxify(f)(x).hi))(x)
+        np.testing.assert_array_equal(g.hi, 0)
+
+    # That of `cbrt` does not, though `3 * x` would.
+    x = DoubleWord(jnp.asarray(jnp.finfo(dtype).max / 2, dtype))
+    g = jax.grad(lambda x: quax.quaxify(jnp.cbrt)(x).hi)(x)
+    np.testing.assert_allclose(g.hi, float(x.hi) ** (-2 / 3) / 3, rtol=1e-6)

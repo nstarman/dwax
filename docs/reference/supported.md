@@ -127,8 +127,10 @@ a condition number `κ`.
 - With `hermitian=True`, `jnp.linalg.svd`, `matrix_rank` and `pinv` run through
   `eigh`. `matrix_rank` and `pinv` drop eigenvalues smaller in size than a
   cut-off. JAX's default cut-off does not suit double-word precision, so the
-  rank and the `pinv` can come out wrong. `pinv` gives NaNs when it drops an
-  eigenvalue.
+  rank and the `pinv` can come out wrong. Pass one of your own: for an `n` by
+  `n` matrix, `tol = 10 * n * jnp.finfo(x.component_dtype).eps**2` in
+  `pinv(x, rtol=tol, hermitian=True)`. `matrix_rank` compares its `rtol` with
+  the singular values as they are, so multiply `tol` by the largest one there.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
   outside `quaxify`, with two exceptions outside it:
   - The derivatives of `solve` and `inv`, of `jnp.linalg` and

@@ -177,18 +177,19 @@ def _renorm(s: jnp.ndarray, e: jnp.ndarray) -> Pair:
     return P(*fast_two_sum(s, e))
 
 
-def _fixup(out: Pair, naive: jnp.ndarray) -> Pair:
+def _fixup(out: Pair, naive: jnp.ndarray, *, quotient: bool = False) -> Pair:
     """Fall back to the plain result where it is not finite, or is a zero.
 
     `naive` is the operation done once in component precision. Where it is
     inf or NaN the double-word algorithm would give NaN, so use it as is. Where
-    the double-word result is exactly zero, use `naive`'s signed zero. A no-op
-    under ``checks="none"``.
+    the double-word result is exactly zero, use `naive`'s signed zero. A
+    `quotient` is zero wherever `naive` is, and there its error terms can be NaN
+    (a division by infinity). A no-op under ``checks="none"``.
     """
     if _CHECKS.value == "none":
         return out
     finite = jnp.isfinite(naive)
-    zero = (out.hi == 0) & (naive == 0)
+    zero = naive == 0 if quotient else (out.hi == 0) & (naive == 0)
     keep = finite & (zero ^ True)
     return P(
         jnp.where(keep, out.hi, naive), jnp.where(keep, out.lo, jnp.zeros_like(naive))
@@ -244,14 +245,14 @@ def div(x: Pair, y: Pair) -> Pair:
         t, tl1 = fast_two_sum(ch, y.lo * th)
         rh, rl = fast_two_sum(t, tl1 + cl1)
         tl = ((x.hi - rh) + (x.lo - rl)) / y.hi
-        return _fixup(_renorm(th, tl), th)
+        return _fixup(_renorm(th, tl), th, quotient=True)
     q1 = x.hi / y.hi
     r = sub(x, mul(P(q1), y))
     q2 = r.hi / y.hi
     r = sub(r, mul(P(q2), y))
     q3 = r.hi / y.hi
     s, e = fast_two_sum(q1, q2)
-    return _fixup(add(P(s, e), P(q3)), q1)
+    return _fixup(add(P(s, e), P(q3)), q1, quotient=True)
 
 
 def add_fp(x: Pair, y: jnp.ndarray) -> Pair:
@@ -287,7 +288,7 @@ def div_fp(x: Pair, y: jnp.ndarray) -> Pair:
         th = x.hi / y
         ph, pl = two_prod(th, y)
         tl = (((x.hi - ph) - pl) + x.lo) / y  # x.hi - ph exact (Sterbenz)
-        return _fixup(_renorm(th, tl), th)
+        return _fixup(_renorm(th, tl), th, quotient=True)
     return div(x, P(y))
 
 

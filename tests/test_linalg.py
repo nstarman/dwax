@@ -746,3 +746,23 @@ def test_norm_cross_block_diag(dtype):
     ref = np.zeros((5, 6), int).astype(object)
     ref[:3, :3], ref[3:, 3:] = dm, dv
     assert (to_dec(diag) == ref).all()
+
+
+def test_pinv_and_rank_of_a_singular_matrix(dtype):
+    # The eigenvalues are 1, s, 0 and 0. The cut-off is the supported page's.
+    s = {jnp.float32: 2.0**-30, jnp.float64: 2.0**-80}[dtype]
+    sign = np.array([1, -1, 1, -1])
+    x = DoubleWord(
+        jnp.full((4, 4), 0.25, dtype), jnp.asarray(s / 4 * np.outer(sign, sign), dtype)
+    )
+    tol = 10 * 4 * float(jnp.finfo(dtype).eps) ** 2
+
+    @_jit
+    def f(x):
+        pinv = jnp.linalg.pinv(x, rtol=tol, hermitian=True)
+        return pinv, jnp.linalg.matrix_rank(x, rtol=tol, hermitian=True)
+
+    pinv, rank = f(x)
+    want = 0.25 + np.outer(sign, sign) / (4 * s)
+    np.testing.assert_allclose(np.asarray(pinv.hi, np.float64), want, rtol=1e-4)
+    assert rank == 2
