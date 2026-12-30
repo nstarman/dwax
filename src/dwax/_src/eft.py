@@ -270,13 +270,15 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     True
 
     """
-    a, b = jnp.asarray(a), jnp.asarray(b)
     if _CHECKS.value == "none":  # no rescaling: products in the normal range assumed
+        # A NumPy operand splits in NumPy, at trace time: a traced split of a
+        # constant is a bitcast of a literal, which Pallas Triton cannot lower.
         ah, al = split_bits(a)
         bh, bl = split_bits(b)
         m, me = two_sum(ah * bl, al * bh)
         p, pe = fast_two_sum(ah * bh, m)
-        return fast_two_sum(p, pe + (me + al * bl))
+        return fast_two_sum(*jnp.broadcast_arrays(p, pe + (me + al * bl)))
+    a, b = jnp.asarray(a), jnp.asarray(b)
     fi = jnp.finfo(a.dtype)
     k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
     thr_f = float(fi.smallest_normal) * 2.0**k

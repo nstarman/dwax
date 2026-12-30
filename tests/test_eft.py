@@ -274,3 +274,15 @@ def test_two_prod_fma_keeps_checks_of_its_trace():
         want = traced.lower().as_text()
     assert traced.lower().as_text() == want
     assert f.trace(s, s).lower().as_text() != want
+
+
+def test_two_prod_split_checks_none_splits_numpy_constants_in_numpy():
+    # Pallas Triton cannot bitcast a literal: under checks="none" a NumPy
+    # operand must be split at trace time, so only the traced one is bitcast.
+    c = np.float32(np.log(2))
+    with dwax.precision(checks="none"):
+        jaxpr = jax.make_jaxpr(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
+        p, e = jax.jit(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
+    n = [q.primitive.name for q in jaxpr.jaxpr.eqns].count("bitcast_convert_type")
+    assert n == 2  # k in and k's high half out; none for c
+    assert abs(np.float64(p) + np.float64(e) - 3.0 * np.float64(c)) <= 2.0**-46 * 3
