@@ -222,6 +222,24 @@ def test_derivatives(dtype, name):
     assert max_rel_err(inside, ref) < tol
 
 
+@pytest.mark.parametrize("name", list(CASES))
+def test_pair_gradients(dtype, name):
+    # JAX differentiates the algorithm itself here, unused `where` branches too.
+    x = _points(name, dtype, 16, first_only=True)
+    f = getattr(pair, name)
+    g = jax.jit(jax.grad(lambda p: f(p).hi.sum()))(Pair(x.hi, x.lo)).hi
+    want = _ref(CASES[name][2], x).astype(np.float64)
+    np.testing.assert_allclose(g, want, rtol=64 * jnp.finfo(dtype).eps)
+
+
+@pytest.mark.parametrize(("name", "edge"), [("sinh", 1e3), ("atanh", 1.0)])
+def test_pair_gradients_at_zero_and_infinity(dtype, name, edge):
+    f = getattr(pair, name)
+    x = jnp.asarray([0.0, edge, -edge], dtype)
+    g = jax.jit(jax.grad(lambda x: f(Pair(x, 0 * x)).hi.sum()))(x)
+    np.testing.assert_array_equal(g, [1, np.inf, np.inf])
+
+
 def test_tanh_derivative_in_the_tail(dtype):
     # 1 - tanh**2 cancels to nothing here; dwax's rule is 1 / cosh**2.
     x = random_dw(np.random.default_rng(41), 16, dtype, 10.0, 30.0)

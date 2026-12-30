@@ -76,6 +76,15 @@ def _half_exps(a: Pair) -> tuple[Any, Pair, Pair, Pair]:
     return k, s, _ldexp(v, k - 1), g
 
 
+def _signed_inf(a: Pair, mask: Any) -> Any:
+    """``a.hi * inf`` where `mask`, and `a.hi` elsewhere.
+
+    An infinite slope where the result is not used would make `jax.grad` NaN:
+    a `where` still sends that branch a cotangent of 0, and ``0 * inf`` is NaN.
+    """
+    return a.hi * jnp.where(mask, jnp.asarray(jnp.inf, a.hi.dtype), 1)
+
+
 def _hyperbolic_fixup(out: Pair, h: Pair, limit: Any, a: Pair) -> Pair:
     """NaN where `a` is, and `limit` where ``h = exp(|a|) / 2`` overflowed."""
     naive = jnp.where(jnp.isfinite(h.hi), out.hi, limit)
@@ -103,7 +112,7 @@ def sinh(a: Pair) -> Pair:
     out = add(x, y)
     neg_a = a.hi < 0
     out = _where(_is_tiny(a), a, _where(neg_a, neg(out), out))
-    out = _hyperbolic_fixup(out, h, a.hi * jnp.asarray(jnp.inf, a.hi.dtype), a)
+    out = _hyperbolic_fixup(out, h, _signed_inf(a, jnp.isfinite(h.hi) ^ True), a)
     # sinh(+-0) = +-0
     return _where(a.hi == 0, a, out)
 
@@ -178,8 +187,8 @@ def atanh(a: Pair) -> Pair:
     out = P(half * out.hi, half * out.lo)
     neg_a = a.hi < 0
     out = _where(_is_tiny(a), a, _where(neg_a, neg(out), out))
-    inf, nan = jnp.asarray(jnp.inf, dtype), jnp.asarray(jnp.nan, dtype)
-    edge = jnp.where(d.hi == 0, a.hi * inf, nan)
+    at_1 = d.hi == 0
+    edge = jnp.where(at_1, _signed_inf(a, at_1), jnp.asarray(jnp.nan, dtype))
     return _fixup(out, jnp.where(inside, out.hi, edge))
 
 
