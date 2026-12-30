@@ -32,6 +32,8 @@ Environment switches (all optional):
   the kernel.
 - ``DWAX_PARITY_REPEAT``: timing repeats, best taken (10).
 - ``DWAX_PARITY_ONLY``: comma-separated substrings; run matching rows only.
+- ``DWAX_PARITY_PRECISION``: `dwax.precision` settings for the whole run,
+  e.g. ``checks=none,accuracy=sloppy,two_prod=fma`` (default: dwax's).
 - ``DWAX_PARITY_DEBUG``: print the traceback of an unsupported row.
 - ``JAX_PLATFORMS``: e.g. ``cuda`` for an NVIDIA GPU, ``cpu``.
 """
@@ -65,6 +67,9 @@ STEPS = int(ENV("DWAX_PARITY_STEPS", "1000"))
 PALLAS_N = int(ENV("DWAX_PARITY_PALLAS_N", "1024"))
 REPEAT = int(ENV("DWAX_PARITY_REPEAT", "10"))
 ONLY = [s for s in ENV("DWAX_PARITY_ONLY", "").split(",") if s]
+PRECISION = dict(
+    kv.split("=") for kv in ENV("DWAX_PARITY_PRECISION", "").split(",") if kv
+)
 PLATFORM = jax.devices()[0].platform
 ON_GPU = PLATFORM in ("gpu", "cuda", "rocm")
 
@@ -454,11 +459,7 @@ def pallas_row(impl: Impl, rng: np.random.Generator) -> tuple[Any, dict[str, Any
             mk = impl.make
             p = tuple(mk(f_ref[0, i], f_ref[1, i]) for i in range(6))
             x = [mk(x_ref[0, d, :], x_ref[1, d, :]) for d in range(3)]
-            if impl is PAIR:
-                with dwax.precision(checks="none"):
-                    out = pair_body(p, *x)
-            else:
-                out = impl.wrap(body)(p, *x)
+            out = (pair_body if impl is PAIR else impl.wrap(body))(p, *x)
             for d in range(4):
                 o_ref[0, d, :], o_ref[1, d, :] = out[d].hi, out[d].lo
 
@@ -523,7 +524,7 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
         f"# dwax parity benchmark: jax {jax.__version__}, dwax {dwax.__version__}, "
         f"platform {PLATFORM} ({jax.devices()[0].device_kind}), N={N}, "
         f"leapfrog {ORBITS} orbits x {STEPS} steps, pallas N={PALLAS_N}, "
-        f"best of {REPEAT}"
+        f"best of {REPEAT}, dwax.precision({PRECISION})"
     )
     print(
         "# err: max rel. error vs float64 (abs. where marked); run: ms; "
@@ -632,4 +633,5 @@ def main() -> None:  # noqa: C901, PLR0912, PLR0915
 
 
 if __name__ == "__main__":
-    main()
+    with dwax.precision(**PRECISION):
+        main()
