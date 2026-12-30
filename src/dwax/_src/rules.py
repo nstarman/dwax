@@ -614,6 +614,60 @@ def dot_general_array_dw(
     return _dot(lhs, rhs, dimension_numbers)
 
 
+@quax.register(lax.conv_general_dilated_p)
+def conv_general_dilated_dw(lhs: Operand, rhs: Operand, /, **params: Any) -> Any:
+    prim = lax.conv_general_dilated_p
+    if not (isinstance(lhs, DoubleWord) or isinstance(rhs, DoubleWord)):
+        return prim.bind(lhs, rhs, **params)
+    for name in ("preferred_element_type", "out_sharding"):
+        if params.get(name) is not None:
+            msg = f"a convolution of a DoubleWord does not support `{name}`"
+            raise NotImplementedError(msg)
+    plain = [jax.ShapeDtypeStruct(jnp.shape(x), jnp.float32) for x in (lhs, rhs)]
+    shape = jax.eval_shape(lambda *xs: prim.bind(*xs, **params), *plain).shape
+    # Lifted here, as `lhs` turns plain if there is no window to gather.
+    rhs = DoubleWord(_lift(rhs, _dtype_of(lhs, rhs)))
+    return _conv(lhs, rhs, shape, params)
+
+
+@quax.quaxify
+def _conv(lhs: Any, rhs: Any, shape: tuple[int, ...], params: dict[str, Any]) -> Any:
+    """Convolve by gathering the windows of `lhs`, then one `dot_general`."""
+    lhs_spec, rhs_spec, out_spec = params["dimension_numbers"]
+    groups = max(params["feature_group_count"], params["batch_group_count"])
+    batch, _, *outs = (shape[d] for d in out_spec)
+    lhs, rhs = jnp.transpose(lhs, lhs_spec), jnp.transpose(rhs, rhs_spec)
+    out_features, in_features, *widths = rhs.shape
+
+    # To (group, batch, feature, *space) and (group, feature out, in, *window).
+    if params["batch_group_count"] > 1:
+        lhs = lhs.reshape(groups, batch, *lhs.shape[1:])
+    else:
+        lhs = lhs.reshape(batch, groups, in_features, *lhs.shape[2:])
+        lhs = jnp.moveaxis(lhs, 1, 0)
+    rhs = rhs.reshape(groups, out_features // groups, in_features, *widths)
+
+    # Turn each space axis of `lhs` into two, (position, place in the window).
+    for d, (n, width) in enumerate(zip(outs, widths, strict=True)):
+        axis = 3 + 2 * d
+        size, step = lhs.shape[axis], params["lhs_dilation"][d]
+        start = params["window_strides"][d] * np.arange(n) - params["padding"][d][0]
+        at = start[:, None] + params["rhs_dilation"][d] * np.arange(width)
+        inside = (at >= 0) & (at < size * step) & (at % step == 0)
+        # One more element, a zero, for the places outside `lhs`.
+        lhs = jnp.pad(lhs, [(0, int(i == axis)) for i in range(lhs.ndim)])
+        lhs = jnp.take(lhs, np.where(inside, at // step, size), axis, mode="clip")
+
+    space = range(len(widths))
+    out = lax.dot_general(
+        lhs,
+        rhs,
+        (([2, *(4 + 2 * d for d in space)], [2, *(3 + d for d in space)]), ([0], [0])),
+    )  # (group, batch, *position, feature out)
+    out = jnp.moveaxis(out, 0, -2).reshape(batch, *outs, out_features)
+    return jnp.transpose(jnp.moveaxis(out, -1, 1), np.argsort(out_spec).tolist())
+
+
 # ---------------------------------------------------------------------------
 # Linear algebra
 

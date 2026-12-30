@@ -59,6 +59,10 @@ shown in angle brackets, as `<mode>`.
 
 ### `NotImplementedError`
 
+``a convolution of a DoubleWord does not support `<option>` ``
+:   **When.** A convolution is given `preferred_element_type` or `out_sharding`.
+    **Fix.** Leave the option out.
+
 `DoubleWord supports polygamma(m, x) only for a constant m of 0 or 1`
 :   **When.** `jax.scipy.special.polygamma(m, x)` on a `DoubleWord` with another
     `m`, or under `jax.jit` with an `m` that JAX has traced. The third
