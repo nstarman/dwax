@@ -31,6 +31,33 @@ def test_shape_ops_are_exact(dtype):
     assert np.array_equal(to_dec(out), ref)
 
 
+def test_device_put(dtype):
+    x = random_dw(np.random.default_rng(2), 5, dtype)
+    n = jnp.arange(3)
+
+    # One primitive with an operand per leaf, each with its own target.
+    def f(x):
+        d = jax.devices()[0]
+        return jax.device_put((x, n, n), (d, d, None))
+
+    for g in (quax.quaxify(f), jax.jit(quax.quaxify(f))):
+        moved, *rest = g(x)
+        assert list(to_dec(moved)) == list(to_dec(x))
+        np.testing.assert_array_equal(rest, [n, n])
+    moved, *rest = quax.quaxify(f)(x)
+    committed = [v.committed for v in (moved.hi, moved.lo, *rest)]
+    assert committed == [True, True, True, False]
+
+    def loss(x):
+        return jnp.sum(jax.device_put(x) ** 2)
+
+    want = [2 * v for v in to_dec(x)]
+    assert list(to_dec(quax.quaxify(jax.grad(loss))(x))) == want
+    assert list(to_dec(jax.grad(lambda x: quax.quaxify(loss)(x).hi)(x))) == want
+    out = quax.quaxify(jax.vmap(jax.device_put))(x)
+    assert list(to_dec(out)) == list(to_dec(x))
+
+
 def test_where(dtype):
     rng = np.random.default_rng(1)
     x = random_dw(rng, 50, dtype, lo=-1, hi=1)

@@ -748,6 +748,11 @@ def _freeze(params: dict[str, Any]) -> tuple[tuple[str, Any], ...]:
     return tuple(sorted((k, fix(v)) for k, v in params.items()))
 
 
+def _bind_one(prim: Primitive, xs: Sequence[Any], params: Any) -> Any:
+    out = prim.bind(*xs, **dict(params))
+    return out[0] if prim.multiple_results else out  # `device_put` gives a list
+
+
 class Linear(_LinearPrim):
     """A `jax.lax` primitive that only rearranges values, on `DW` operands.
 
@@ -767,13 +772,13 @@ class Linear(_LinearPrim):
     ) -> None:
         self.in_avals = avals
         lo_avals = [jax.ShapeDtypeStruct(a.shape, a.dtype) for a in avals]
-        out = jax.eval_shape(lambda *xs: prim.bind(*xs, **dict(params)), *lo_avals)
+        out = jax.eval_shape(lambda *xs: _bind_one(prim, xs, params), *lo_avals)
         self.out_aval = DWTy(tuple(out.shape), jnp.dtype(out.dtype))
         self.params = {"prim": prim, "dw_mask": dw_mask, "prim_params": params}
         super().__init__()
 
     def _apply(self, xs: Sequence[Any]) -> Any:
-        return self.prim.bind(*xs, **dict(self.prim_params))
+        return _bind_one(self.prim, xs, self.prim_params)
 
     def _parts(self, args: Sequence[Any], which: int) -> list[Any]:
         return [

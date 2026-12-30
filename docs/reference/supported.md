@@ -9,15 +9,15 @@ JAX functions built from supported primitives
 
 ## `DoubleWord`
 
-| Kind        | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval`                                                                                                                                                                                                                                                                                                                                    |
-| Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `erfinv`, `gammaln`, `digamma`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                               |
-| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` and the total orders `lax.lt_to_p`, `lax.le_to_p`, `lax.eq_to_p` (exact), so `searchsorted`, `digitize`, `histogram` and `interp`                                                                                                                                                                                                                                                                                            |
-| Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), `sort` and `argsort` (exact, ordered by both words), so `median` and `quantile`, `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`, and `lax.conv_general_dilated`, so `jnp.convolve`, `jnp.correlate` and `jax.scipy.linalg.toeplitz`                                                                   |
-| Matrices    | `jnp.linalg.cholesky`, `lax.linalg.triangular_solve`, `jax.scipy.linalg.solve_triangular`, `cho_factor` and `cho_solve`, `lax.linalg.lu`, `lu_factor` and `lu_solve`, `jnp.linalg.solve`, `inv`, `det` and `slogdet`, `jnp.linalg.eigh` and `eigvalsh`, `jax.scipy.linalg.eigh`, `lax.linalg.eigh` ([accuracy](#linear-algebra)), `jnp.linalg.norm` (except a matrix norm that needs singular values), `jnp.cross`, `jax.scipy.linalg.block_diag`             |
-| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max`, `.min` and `.apply` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min` |
-| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                          |
+| Kind        | Operations                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Arithmetic  | `+`, `-`, `*`, `/`, `sqrt`, `square`, integer powers, `pow` (`x ** y`), `abs`, `sign`, `maximum`, `minimum`, `jnp.polyval`                                                                                                                                                                                                                                                                                                                                                                        |
+| Functions   | `exp`, `exp2`, `expm1`, `log`, `log1p`, `log2`, `sin`, `cos`, `tan`, `arcsin`, `arccos`, `arctan`, `arctan2`, `sinh`, `cosh`, `tanh`, `arcsinh`, `arccosh`, `arctanh`, `cbrt`, `lax.rsqrt`, `erf`, `erfc`, `erfinv`, `gammaln`, `digamma`, `jax.nn.sigmoid` (`lax.logistic`), `fmod`, `mod` (`%`), `//` (a few `u²`), `floor`, `ceil`, `trunc`, `round`, `rint`, `clip` (exact)                                                                                                                   |
+| Comparisons | `<`, `<=`, `>`, `>=`, `==`, `!=` and the total orders `lax.lt_to_p`, `lax.le_to_p`, `lax.eq_to_p` (exact), so `searchsorted`, `digitize`, `histogram` and `interp`                                                                                                                                                                                                                                                                                                                                |
+| Reductions  | `sum` and `prod` (pairwise), `mean`, `var`, `max`, `min`, `argmax`, `argmin` (exact), `cumsum` and `cumprod` (pairwise), `cummax` and `cummin` (exact), `sort` and `argsort` (exact, ordered by both words), so `median` and `quantile`, `lax.top_k` (exact, by a full sort), `dot_general`, so `@`, `jnp.dot`, `jnp.einsum`, and `lax.conv_general_dilated`, so `jnp.convolve`, `jnp.correlate` and `jax.scipy.linalg.toeplitz`                                                                  |
+| Matrices    | `jnp.linalg.cholesky`, `lax.linalg.triangular_solve`, `jax.scipy.linalg.solve_triangular`, `cho_factor` and `cho_solve`, `lax.linalg.lu`, `lu_factor` and `lu_solve`, `jnp.linalg.solve`, `inv`, `det` and `slogdet`, `jnp.linalg.eigh` and `eigvalsh`, `jax.scipy.linalg.eigh`, `lax.linalg.eigh` ([accuracy](#linear-algebra)), `jnp.linalg.norm` (except a matrix norm that needs singular values), `jnp.cross`, `jax.scipy.linalg.block_diag`, `jax.scipy.sparse.linalg.bicgstab` and `gmres` |
+| Structure   | reshape, transpose, broadcast, slicing, `pad`, `dynamic_slice`, `dynamic_update_slice`, `where`, `concatenate`, `stack`, `split`, `unstack`, `squeeze`, `flip`, `astype`, `jax.device_put`, array indexing (gather, exact), `.at[].set`, and `.at[].add`, `.subtract`, `.multiply`, `.divide`, `.power`, `.max`, `.min` and `.apply` (scatter; updates to one index are combined as a pairwise tree), so `jax.ops.segment_sum`, `segment_prod`, `segment_max` and `segment_min`                   |
+| Transforms  | `jit`, `vmap`, `grad` and `vjp` (either order), `jvp`, `scan`, `cond`, `while_loop`, `fori_loop`, `stop_gradient`, and `checkpoint`, `jacfwd`, `jacrev`, `hessian` and `eqx.filter_jit` ([with limits](#transforms))                                                                                                                                                                                                                                                                              |
 
 `u` is the unit roundoff of the component dtype.
 
@@ -159,11 +159,15 @@ a condition number `κ`.
   `pinv(x, rtol=tol, hermitian=True)`. `matrix_rank` compares its `rtol` with
   the singular values as they are, so multiply `tol` by the largest one there.
 - Derivatives are JAX's own formulas in double-word arithmetic, inside and
-  outside `quaxify`, with two exceptions outside it:
+  outside `quaxify`, with three exceptions outside it:
   - The derivatives of `solve` and `inv`, of `jnp.linalg` and
     `jax.scipy.linalg`, raise. Use `lu_factor` and `lu_solve`, or `cho_solve`.
   - Those of `slogdet` raise for 1x1 and 2x2 matrices, and from the second
     derivative on for larger ones. Take them inside `quaxify`.
+  - Those of `cg`, `bicgstab` and `gmres` raise. Take them inside `quaxify`.
+- The `tol` of `cg`, `bicgstab` and `gmres` is `1e-5` by default, so pass a
+  smaller one. `gmres` can stop before it reaches `tol`, without an error, so
+  check the residual.
 - The loops take one column, row or rotation at a time, not in blocks as LAPACK
   does, so these are meant for small and medium matrices.
 
@@ -188,6 +192,8 @@ a condition number `κ`.
 - The options `preferred_element_type` and `out_sharding` of a convolution. A
   convolution copies out every window before it sums, so it is meant for short
   kernels.
+- `jax.scipy.sparse.linalg.cg` from JAX 0.12.1, where it splits numbers by their
+  bits.
 - `polygamma(m, x)` for `m` above 1, and so the third derivative of `gammaln`.
 - `jax.grad` of `.at[].apply` _inside_ `quaxify`: JAX has no rule for it. Taking
   the gradient outside `quaxify` works when no index can repeat (a slice, one
@@ -246,6 +252,10 @@ one = DoubleWord.from_numpy(1.0)
 g = quax.quaxify(lambda x, one: jax.grad(lambda x: jnp.mean(x) * one)(x))(x, one)
 print(abs(g.to_numpy() - 1 / 6).max() < 1e-15)  # True
 ```
+
+Outside `jit`, the gradient of a function that moves a `DoubleWord` to another
+device with `jax.device_put` can stay on that device, or raise an error about
+incompatible devices. Pass the device it comes from as `src`.
 
 ### `vmap`
 

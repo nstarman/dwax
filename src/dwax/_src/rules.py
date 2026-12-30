@@ -761,6 +761,19 @@ def copy_dw(x: DW, /, **params: Any) -> DW:
     return _linear(lax.copy_p, x, params)
 
 
+@quax.register(lax.device_put_p)
+def device_put_dw(*xs: Operand, **params: Any) -> list[DoubleWord | Array]:
+    # Each parameter has one entry per operand.
+    out: list[DoubleWord | Array] = []
+    for i, x in enumerate(xs):
+        own = {k: v[i : i + 1] for k, v in params.items()}
+        if isinstance(x, DoubleWord):
+            out.append(DoubleWord(_linear(lax.device_put_p, x.leaf, own)))
+        else:
+            out.extend(lax.device_put_p.bind(x, **own))
+    return out
+
+
 @quax.register(lax.select_n_p)
 def select_n_dw(which: ArrayLike, /, *cases: Operand) -> DoubleWord | Array:
     if not any(isinstance(c, DoubleWord) for c in cases):  # plum matches all-array
@@ -817,14 +830,28 @@ def sort_dw(
     *_, order = lax.sort_p.bind(
         *keys, pos, dimension=dimension, is_stable=is_stable, num_keys=len(keys)
     )
-    at = list(jnp.indices(shape, dtype=jnp.int32, sparse=True))
-    at[dimension] = order
+    return [_take(x, order, dimension) for x in operands]
 
-    @quax.quaxify
-    def move(x: Any) -> Any:
-        return x.at[tuple(at)].get(mode="clip", unique_indices=True)
 
-    return [move(x) for x in operands]
+@quax.quaxify
+def _take(x: Any, order: Array, axis: int) -> Any:
+    """Return the elements of `x` at the distinct positions `order` along `axis`."""
+    at = list(jnp.indices(order.shape, dtype=jnp.int32, sparse=True))
+    at[axis] = order
+    return x.at[tuple(at)].get(mode="clip", unique_indices=True)
+
+
+@quax.register(lax.top_k_p)
+def top_k_dw(
+    x: DoubleWord, /, *, k: int, axis: int, **_: Any
+) -> tuple[DoubleWord, Array]:
+    # Sort by `lo`, so that JAX's own `top_k` of `hi`, which puts the first of two
+    # equal values first, gives the order of both words.
+    hi, lo = map(lax.stop_gradient, prims.unpack(x.leaf))
+    order = jnp.argsort(-lo, axis=axis)
+    top = lax.top_k(jnp.take_along_axis(hi, order, axis), k, axis=axis)[1]
+    order = jnp.take_along_axis(order, top, axis).astype(top.dtype)
+    return _take(x, order, axis), order
 
 
 def _slice_along(x: DW, axis: int, start: int, stop: int) -> DW:

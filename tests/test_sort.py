@@ -1,6 +1,8 @@
 # Copyright (c) 2026, Nathaniel Starkman.
 """Sorting `DoubleWord`s: the order is that of ``hi + lo``."""
 
+from decimal import Decimal
+
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -100,3 +102,45 @@ def test_median_and_quantile(dtype):
     for got, want in zip(f(x), (d[4], d[2]), strict=True):
         assert isinstance(got, DoubleWord)
         assert max_rel_err(got, np.array([want])) < TOL[dtype]
+
+
+@pytest.mark.parametrize("axis", [0, 1])
+def test_top_k(dtype, axis):
+    x = quax.quaxify(lambda x: x.reshape(12, 5))(_close_together(dtype))
+    f = jax.jit(quax.quaxify(lambda x: jax.lax.top_k(x, 3, axis=axis)))
+    values, index = f(x)
+    d = to_dec(x)
+    # The largest first, and the lower index first of two equal values.
+    want = np.argsort(-d, axis=axis, kind="stable").take(range(3), axis)
+    assert index.dtype == jnp.int32
+    np.testing.assert_array_equal(index, want)
+    np.testing.assert_array_equal(to_dec(values), np.take_along_axis(d, want, axis))
+
+
+def test_top_k_special_values(dtype):
+    nan, inf = np.nan, np.inf
+    x = jnp.asarray([1, nan, -0.0, 0, inf, -nan, -inf, 1, -2, -2, nan], dtype)
+    for k in (1, 11):
+        values, index = quax.quaxify(lambda x, k=k: jax.lax.top_k(x, k))(DoubleWord(x))
+        want, want_index = jax.lax.top_k(x, k)
+        np.testing.assert_array_equal(index, want_index)
+        np.testing.assert_array_equal(values.hi, want)
+        np.testing.assert_array_equal(jnp.signbit(values.hi), jnp.signbit(want))
+        np.testing.assert_array_equal(values.lo, 0)
+
+
+def test_top_k_grad_and_vmap(dtype):
+    x = random_dw(np.random.default_rng(65), 12, dtype)
+    w = random_dw(np.random.default_rng(66), 6, dtype)
+
+    def f(x, w):
+        top = jax.vmap(lambda x: jax.lax.top_k(x, 2)[0])(x.reshape(3, 4))
+        return jnp.sum(top.ravel() * w)
+
+    order = np.argsort(-to_dec(x).reshape(3, 4), axis=1)[:, :2]
+    want = np.full((3, 4), Decimal(0), dtype=object)
+    np.put_along_axis(want, order, to_dec(w).reshape(3, 2), axis=1)
+    inside = jax.jit(quax.quaxify(jax.grad(f)))(x, w)
+    outside = jax.jit(jax.grad(lambda x: quax.quaxify(f)(x, w).hi))(x)
+    for g in (inside, outside):
+        assert list(to_dec(g)) == list(want.ravel())

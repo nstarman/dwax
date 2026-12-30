@@ -766,3 +766,16 @@ def test_pinv_and_rank_of_a_singular_matrix(dtype):
     want = 0.25 + np.outer(sign, sign) / (4 * s)
     np.testing.assert_allclose(np.asarray(pinv.hi, np.float64), want, rtol=1e-4)
     assert rank == 2
+
+
+@pytest.mark.parametrize("name", ["cg", "bicgstab", "gmres"])
+def test_iterative_solvers(name, dtype):
+    if name == "cg" and jax.__version_info__ >= (0, 12, 1):
+        pytest.skip("cg there calls jnp.frexp, which has no dwax rule")
+    rng = np.random.default_rng(11)
+    m = rng.normal(size=(5, 5))
+    a, b = _dw(m @ m.T + 5 * np.eye(5), dtype, rng), _dw(rng.normal(size=5), dtype, rng)
+    solve = getattr(jax.scipy.sparse.linalg, name)
+    x, _ = _jit(lambda a, b: solve(lambda v: a @ v, b, tol=TOL[dtype]))(a, b)
+    db = to_dec(b)
+    assert max(abs(to_dec(a) @ to_dec(x) - db)) < D(10 * TOL[dtype]) * max(abs(db))
