@@ -26,7 +26,7 @@ from typing import Any, Literal, TypeAlias, cast
 import jax
 import jax.numpy as jnp
 import numpy as np
-from jax import lax
+from jax import core, lax
 from jax._src import config as jax_config
 from jax.extend.core import Primitive
 from jax.interpreters import ad, batching, mlir
@@ -242,7 +242,7 @@ def _constant(x: Any, /) -> Any:
     made outside the traced function). A ``jnp`` scalar made inside it is a
     tracer, split as traced: write such constants as NumPy or Python values.
     """
-    scalar = isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+    scalar = isinstance(x, jax.Array) and not isinstance(x, core.Tracer)
     if isinstance(x, int | float | np.ndarray | np.generic) or (scalar and x.ndim == 0):
         return np.asarray(x, jax.dtypes.canonicalize_dtype(np.asarray(x).dtype))
     return x

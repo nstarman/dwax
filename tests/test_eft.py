@@ -309,6 +309,9 @@ def test_two_prod_split_checks_none_float64_constant_without_x64():
         pj, ej = jax.jit(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
         q, f = two_prod_split(c, pi)
     assert p.dtype == pj.dtype == q.dtype == jnp.float32
+    # Two constants come back as JAX arrays, as on main.
+    assert isinstance(q, jax.Array)
+    assert isinstance(f, jax.Array)
     assert np.float64(p) + np.float64(e) == 3 * np.float64(np.float32(c))
     assert (pj, ej) == (p, e)
     want = np.float64(np.float32(c)) * np.float64(np.float32(pi))
