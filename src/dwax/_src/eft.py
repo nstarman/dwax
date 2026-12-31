@@ -234,6 +234,20 @@ def split_bits(a: Any, /) -> tuple[Any, Any]:
     return h, a - h
 
 
+def _constant(x: Any, /) -> Any:
+    """Return a constant `x` as a NumPy value, else `x` unchanged.
+
+    The NumPy value has the dtype `jnp.asarray` would give `x`. A constant is
+    a Python number, a NumPy value, or a JAX scalar that is not traced (one
+    made outside the traced function). A ``jnp`` scalar made inside it is a
+    tracer, split as traced: write such constants as NumPy or Python values.
+    """
+    scalar = isinstance(x, jax.Array) and not isinstance(x, jax.core.Tracer)
+    if isinstance(x, int | float | np.ndarray | np.generic) or (scalar and x.ndim == 0):
+        return np.asarray(x, jax.dtypes.canonicalize_dtype(np.asarray(x).dtype))
+    return x
+
+
 def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to ``2**(1 - 2p)``.
 
@@ -271,15 +285,11 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
 
     """
     if _CHECKS.value == "none":  # no rescaling: products in the normal range assumed
-        # A NumPy operand splits in NumPy, at trace time: a traced split of a
-        # constant is a bitcast of a literal, which Pallas Triton cannot lower.
-        # It is first cast to the dtype JAX would give it (float32 for a
+        # A constant operand splits in NumPy, at trace time: a traced split of
+        # a constant is a bitcast of a literal, which Pallas Triton cannot
+        # lower. It keeps the dtype `jnp.asarray` gives it (float32 for a
         # float64 constant without x64), so its halves stay exact there.
-        dt = jnp.result_type(a, b)
-        a, b = (
-            np.asarray(x, dt) if isinstance(x, np.ndarray | np.generic) else x
-            for x in (a, b)
-        )
+        a, b = _constant(a), _constant(b)
         ah, al = split_bits(a)
         bh, bl = split_bits(b)
         m, me = two_sum(ah * bl, al * bh)

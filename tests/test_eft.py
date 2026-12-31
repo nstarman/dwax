@@ -276,16 +276,29 @@ def test_two_prod_fma_keeps_checks_of_its_trace():
     assert f.trace(s, s).lower().as_text() != want
 
 
-def test_two_prod_split_checks_none_splits_numpy_constants_in_numpy():
-    # Pallas Triton cannot bitcast a literal: under checks="none" a NumPy
+_JAX_CONST = jnp.float32(np.log(2))
+
+
+@pytest.mark.parametrize(
+    "const",
+    [
+        lambda: np.float32(np.log(2)),
+        lambda: float(np.float32(np.log(2))),
+        lambda: _JAX_CONST,  # made outside the trace: not a tracer
+    ],
+    ids=["numpy", "python", "jax"],
+)
+def test_two_prod_split_checks_none_splits_constants_in_numpy(const):
+    # Pallas Triton cannot bitcast a literal: under checks="none" a constant
     # operand must be split at trace time, so only the traced one is bitcast.
-    c = np.float32(np.log(2))
+    c = np.float64(np.float32(np.log(2)))
+    f = lambda k: two_prod_split(k, const())  # noqa: E731
     with dwax.precision(checks="none"):
-        jaxpr = jax.make_jaxpr(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
-        p, e = jax.jit(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
+        jaxpr = jax.make_jaxpr(f)(jnp.float32(3.0))
+        p, e = jax.jit(f)(jnp.float32(3.0))
     n = [q.primitive.name for q in jaxpr.jaxpr.eqns].count("bitcast_convert_type")
-    assert n == 2  # k in and k's high half out; none for c
-    assert abs(np.float64(p) + np.float64(e) - 3.0 * np.float64(c)) <= 2.0**-46 * 3
+    assert n == 2  # k in and k's high half out; none for the constant
+    assert abs(np.float64(p) + np.float64(e) - 3.0 * c) <= 2.0**-46 * 3
 
 
 def test_two_prod_split_checks_none_float64_constant_without_x64():
@@ -293,9 +306,11 @@ def test_two_prod_split_checks_none_float64_constant_without_x64():
     c, pi = np.float64(np.log(2)), np.float64(np.pi)
     with jax.enable_x64(False), dwax.precision(checks="none"):
         p, e = two_prod_split(jnp.float32(3.0), c)
+        pj, ej = jax.jit(lambda k: two_prod_split(k, c))(jnp.float32(3.0))
         q, f = two_prod_split(c, pi)
-    assert p.dtype == q.dtype == jnp.float32
+    assert p.dtype == pj.dtype == q.dtype == jnp.float32
     assert np.float64(p) + np.float64(e) == 3 * np.float64(np.float32(c))
+    assert (pj, ej) == (p, e)
     want = np.float64(np.float32(c)) * np.float64(np.float32(pi))
     assert abs(np.float64(q) + np.float64(f) - want) <= 2.0**-46 * want
     assert np.float32(np.float64(q) + np.float64(f)) == q  # normalised
