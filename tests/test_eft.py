@@ -286,3 +286,16 @@ def test_two_prod_split_checks_none_splits_numpy_constants_in_numpy():
     n = [q.primitive.name for q in jaxpr.jaxpr.eqns].count("bitcast_convert_type")
     assert n == 2  # k in and k's high half out; none for c
     assert abs(np.float64(p) + np.float64(e) - 3.0 * np.float64(c)) <= 2.0**-46 * 3
+
+
+def test_two_prod_split_checks_none_float64_constant_without_x64():
+    # Without x64 a float64 NumPy constant is float32 to JAX: split as such.
+    c, pi = np.float64(np.log(2)), np.float64(np.pi)
+    with jax.enable_x64(False), dwax.precision(checks="none"):
+        p, e = two_prod_split(jnp.float32(3.0), c)
+        q, f = two_prod_split(c, pi)
+    assert p.dtype == q.dtype == jnp.float32
+    assert np.float64(p) + np.float64(e) == 3 * np.float64(np.float32(c))
+    want = np.float64(np.float32(c)) * np.float64(np.float32(pi))
+    assert abs(np.float64(q) + np.float64(f) - want) <= 2.0**-46 * want
+    assert np.float32(np.float64(q) + np.float64(f)) == q  # normalised

@@ -273,6 +273,13 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     if _CHECKS.value == "none":  # no rescaling: products in the normal range assumed
         # A NumPy operand splits in NumPy, at trace time: a traced split of a
         # constant is a bitcast of a literal, which Pallas Triton cannot lower.
+        # It is first cast to the dtype JAX would give it (float32 for a
+        # float64 constant without x64), so its halves stay exact there.
+        dt = jnp.result_type(a, b)
+        a, b = (
+            np.asarray(x, dt) if isinstance(x, np.ndarray | np.generic) else x
+            for x in (a, b)
+        )
         ah, al = split_bits(a)
         bh, bl = split_bits(b)
         m, me = two_sum(ah * bl, al * bh)
