@@ -8,15 +8,17 @@ default `two_prod` ("split") rounds the product's error term twice.
 """
 
 import decimal
+import re
 
 import jax
 import jax.numpy as jnp
 import numpy as np
 import pytest
+import quax
 from jax.experimental import pallas as pl
 
 import dwax
-from dwax import pair
+from dwax import DoubleWord, pair
 from dwax.eft import get_two_prod_algorithm
 from dwax.pair import Pair
 
@@ -262,3 +264,241 @@ def test_mixed_in_pallas_matches_xla():
         pair.to_numpy(ref),
         rtol=1e-13,
     )
+
+
+# ---------------------------------------------------------------------------
+# A block inside a jitted function, on `DoubleWord`s. JAX runs the primitives'
+# rules (their algorithm, derivatives and batching) after the block has ended.
+
+SETTINGS = [{"checks": "none"}, {"accuracy": "sloppy"}, {"two_prod": "veltkamp"}]
+
+
+def _dws(dtype, n=64) -> tuple[DoubleWord, DoubleWord]:
+    """``x`` and ``y`` with ``x + y`` cancelling: sloppy and accurate differ."""
+    rng = np.random.default_rng(0)
+    eps = float(jnp.finfo(dtype).eps)
+    a = rng.uniform(0.5, 2.0, n).astype(jnp.dtype(dtype))
+    b = (-a * (1 + 4 * eps)).astype(a.dtype)
+    lo = (rng.uniform(-eps / 4, eps / 4, (2, n)) * np.abs(a)).astype(a.dtype)
+    return DoubleWord(*map(jnp.asarray, (a, lo[0]))), DoubleWord(
+        *map(jnp.asarray, (b, lo[1]))
+    )
+
+
+def _program(f, *args) -> frozenset[str]:
+    """The distinct functions `f` is lowered to, without their names.
+
+    JAX names them after Python functions, and can emit a helper such as
+    `jnp.where`'s twice if it was traced under two settings.
+    """
+    text = jax.jit(f).lower(*args).as_text().rstrip("}\n ")
+    text = re.sub(r'@("[^"]*"|\w+)', "@f", text)
+    return frozenset(t.rstrip("}\n ") for t in text.split("\n  func.func ")[1:])
+
+
+def _recorded(f, setting, *args) -> set[tuple[str, str]]:
+    """Each elementwise operation in `f`, with the value of `setting` it recorded."""
+    eqns = jax.make_jaxpr(f)(*args).jaxpr.eqns
+    prims = [e.params["_prim"].params for e in eqns if "_prim" in e.params]
+    return {(p["op"], dict(p["_settings"])[setting]) for p in prims if "op" in p}
+
+
+def _under(f, **setting):
+    """`f` with the block inside it."""
+
+    def g(*args):
+        with dwax.precision(**setting):
+            return f(*args)
+
+    return g
+
+
+def _same(a, b) -> bool:
+    return np.array_equal(a.hi, b.hi) and np.array_equal(a.lo, b.lo)
+
+
+def _vmap(f):
+    return jax.vmap(f, in_axes=dwax.MAPPED, out_axes=dwax.MAPPED, axis_size=4)
+
+
+def _checkpointed(f):
+    """`f` of plain arrays, which `jax.checkpoint` takes on every JAX version."""
+    g = jax.checkpoint(lambda x, y: f(DoubleWord(x), DoubleWord(y)).hi)
+    return lambda x, y: jnp.sum(g(x.hi, y.hi))
+
+
+def _lead(f):
+    """The sum of the leading words of ``f(...)``, to differentiate."""
+    return lambda *xs: jnp.sum(f(*xs).hi)
+
+
+_OPS = {
+    "div": lambda x, y: x / y,  # reads all three settings
+    "sum": lambda x, _: jnp.sum(x.reshape(8, 8), axis=0),
+    "matmul": lambda x, y: x.reshape(8, 8) @ y.reshape(8, 8),
+    "solve": lambda x, y: jax.scipy.linalg.solve_triangular(
+        x.reshape(8, 8), y.reshape(8, 8)
+    ),
+}
+
+
+@pytest.mark.parametrize("setting", SETTINGS, ids=str)
+@pytest.mark.parametrize("name", _OPS)
+def test_block_inside_jit_is_the_block_outside(dtype, name, setting):
+    x, y = _dws(dtype)
+    f = quax.quaxify(_OPS[name])
+    with dwax.precision(**setting):
+        outside = _program(f, x, y)
+    assert _program(_under(f, **setting), x, y) == outside
+    # The block may also be inside the quaxified function.
+    assert _program(quax.quaxify(_under(_OPS[name], **setting)), x, y) == outside
+    if name != "sum" or setting == {"accuracy": "sloppy"}:  # a sum has no products
+        assert outside != _program(f, x, y)
+
+
+def test_block_inside_jit_changes_the_value(dtype):
+    x, y = _dws(dtype)
+    add = quax.quaxify(jnp.add)
+    accurate = jax.jit(add)(x, y)
+    with dwax.precision(accuracy="sloppy"):
+        sloppy = jax.jit(add)(x, y)
+    assert not _same(accurate, sloppy)
+
+    @jax.jit
+    def both(x, y):
+        with dwax.precision(accuracy="sloppy"):
+            inside = add(x, y)
+        return inside, add(x, y)
+
+    got = both(x, y)
+    assert _same(got[0], sloppy)
+    assert _same(got[1], accurate)
+
+
+def test_checks_inside_jit_change_the_value():
+    x = DoubleWord(jnp.array([jnp.inf, 1.0], jnp.float32))
+
+    @jax.jit
+    @quax.quaxify
+    def both(x):
+        with dwax.precision(checks="none"):
+            inside = x + x
+        return inside, x + x
+
+    inside, outside = both(x)
+    assert np.isnan(inside.hi[0])  # no fix-up
+    assert np.isinf(outside.hi[0])
+
+
+@pytest.mark.parametrize("setting", SETTINGS, ids=str)
+@pytest.mark.parametrize(
+    "transform",
+    [
+        lambda f: jax.grad(_lead(f), (0, 1)),
+        lambda f: jax.grad(_checkpointed(f), (0, 1)),
+        lambda f: lambda x, y: jax.jvp(f, (x, y), (y, x)),
+        _vmap,
+        lambda f: _vmap(jax.grad(_lead(f), (0, 1))),
+        lambda f: jax.grad(_lead(_vmap(f)), (0, 1)),
+    ],
+    ids=["grad", "checkpoint", "jvp", "vmap", "vmap-grad", "grad-vmap"],
+)
+def test_derivatives_and_batches_keep_the_settings(dtype, transform, setting):
+    # `transform` sees `f` from outside the block, and outside the inner `jit`.
+    x, y = _dws(dtype, 4)
+    f = quax.quaxify(lambda x, y: x / y)
+    with dwax.precision(**setting):
+        expected = _program(transform(jax.jit(f)), x, y)
+    assert _program(transform(jax.jit(_under(f, **setting))), x, y) == expected
+    assert _program(transform(jax.jit(f)), x, y) != expected
+
+
+def test_backward_pass_of_a_broadcast_keeps_the_settings(dtype):
+    # Its transpose is a compensated sum, bound while differentiating.
+    x = random_dw(np.random.default_rng(0), 8, dtype)
+    f = quax.quaxify(lambda x: jnp.broadcast_to(x, (5, 8)))
+    with dwax.precision(accuracy="sloppy"):
+        expected = _program(jax.grad(_lead(f)), x)
+    assert _program(jax.grad(_lead(_under(f, accuracy="sloppy"))), x) == expected
+    assert _program(jax.grad(_lead(f)), x) != expected
+
+
+@pytest.mark.parametrize("remat", [False, True], ids=["", "checkpoint"])
+def test_gradient_of_two_operations_with_different_settings(dtype, remat):
+    x, y = _dws(dtype)
+    mul = quax.quaxify(jnp.multiply)
+
+    def loss(first, second):
+        def run(h):
+            return jnp.sum(second(first(DoubleWord(h), y), y).hi)
+
+        return _program(jax.grad(jax.checkpoint(run) if remat else run), x.hi)
+
+    none = _under(mul, checks="none")
+    texts = {loss(f, g) for f in (mul, none) for g in (mul, none)}
+    assert len(texts) == 4
+
+
+@pytest.mark.parametrize("remat", [False, True], ids=["", "checkpoint"])
+def test_cotangents_are_added_under_the_settings_around_grad(dtype, remat):
+    # That addition belongs to no operation: `x` is merely used twice.
+    x, _ = _dws(dtype)
+    neg = quax.quaxify(jnp.negative)  # reads no setting itself
+
+    def grad(f):
+        def run(h):
+            x = DoubleWord(h)
+            return jnp.sum(f(x).hi) + jnp.sum(f(x).hi)
+
+        return jax.grad(jax.checkpoint(run) if remat else run)
+
+    plain = _program(grad(neg), x.hi)
+    assert _program(grad(_under(neg, accuracy="sloppy")), x.hi) == plain
+    assert _program(_under(grad(neg), accuracy="sloppy"), x.hi) != plain
+
+
+def test_block_in_a_function_staged_inside_quaxify():
+    # As the docstring of `precision` says: JAX traces the body of the scan to
+    # `lax` operations, which quax turns into ours after the block has ended.
+    x = DoubleWord(jnp.array([jnp.inf, 1.0], jnp.float32))
+
+    def scan(body):
+        return lambda x: jax.lax.scan(lambda c, _: (body(c), None), x, length=1)[0]
+
+    def double(x):
+        return x + x
+
+    in_the_body = scan(_under(double, checks="none"))
+    around = _under(scan(double), checks="none")
+    assert np.isinf(jax.jit(quax.quaxify(in_the_body))(x).hi[0])
+    assert np.isnan(jax.jit(quax.quaxify(around))(x).hi[0])
+
+
+@pytest.mark.parametrize("setting", SETTINGS, ids=str)
+def test_second_derivatives_keep_the_settings(setting):
+    x, y = _dws(jnp.float32, 4)
+    f = _under(quax.quaxify(lambda x, y: x / y), **setting)
+    hess = jax.grad(_lead(jax.grad(_lead(f), 1)), 1)
+    ((key, value),) = setting.items()
+    # All but the sums of cotangents, which are taken outside the block.
+    got = {s for op, s in _recorded(hess, key, x, y) if op != "add"}
+    assert got == {value}
+
+
+def test_gradient_inside_quaxify_has_the_settings_around_it():
+    x, _ = _dws(jnp.float32, 4)
+
+    def grad(f):
+        return jax.grad(lambda x: jnp.sum(f(x)))
+
+    def square(x):
+        return x * x
+
+    def products(f):
+        recorded = _recorded(quax.quaxify(f), "accuracy", x)
+        return {s for op, s in recorded if op == "mul"}
+
+    # `x * x` itself, and the products of the backward pass.
+    sloppy = {"accuracy": "sloppy"}
+    assert products(grad(_under(square, **sloppy))) == {"sloppy", "accurate"}
+    assert products(_under(grad(square), **sloppy)) == {"sloppy"}

@@ -22,6 +22,9 @@ There are few kinds of primitive:
   `dwax._src.linalg` and JAX's own derivative rules.
 - `SolutionOf`: the identity on the solution of a linear solve, whose derivative
   with respect to the matrix raises.
+
+Each primitive records the `dwax.precision` settings it is bound under, and all
+its rules run under them (see `_Prim`).
 """
 
 # One short class per primitive: long, but flat.
@@ -56,9 +59,10 @@ from quax.experimental.hijax import HiPrim, ShapedArray, instantiate_zeros
 
 from . import elementary, linalg, ops, special, transcendental
 from .convert import split_plain
-from .eft import two_sum
+from .eft import _ALGORITHM, _CHECKS, two_sum
 from .fence import assert_plain, fence
 from .hitype import DW, DWSpec, DWTy
+from .ops import _ACCURACY
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -138,7 +142,69 @@ def _quaxed(fn: Callable[..., Any], *args: Any) -> Any:
     return jax.tree.map(unwrap, out, is_leaf=lambda x: isinstance(x, DoubleWord))
 
 
-class _LinearPrim(HiPrim):
+def _settings() -> tuple[tuple[str, Any], ...]:
+    """Return the current settings, as the arguments of `dwax.precision`."""
+    return (
+        ("checks", _CHECKS.value),
+        ("accuracy", _ACCURACY.value),
+        ("two_prod", _ALGORITHM.value),
+    )
+
+
+def _as_bound(rule: Callable[..., Any]) -> Callable[..., Any]:
+    """Run the method `rule` of a `_Prim` under the settings it was bound with."""
+
+    @functools.wraps(rule)
+    def run(self: Any, *args: Any) -> Any:
+        settings = self.params["_settings"]
+        if settings == _settings():
+            return rule(self, *args)
+        with ops.precision(**dict(settings)):
+            return rule(self, *args)
+
+    return run
+
+
+class _Prim(HiPrim):
+    """A primitive that keeps the `dwax.precision` settings it was bound under.
+
+    JAX runs the rules of a primitive in a jitted function after tracing it, when
+    a ``with dwax.precision(...)`` block in that function has ended. So the
+    settings are a parameter, and every rule runs under them. The primitives a
+    rule binds record them in turn, for derivatives of any order.
+
+    A transpose is written as `transpose_retval`, which returns one cotangent per
+    operand (any value for an operand that is a `DW`, which has none). `transpose`
+    accumulates them outside the settings, as JAX does for the ``vjp`` rules: the
+    sum of the cotangents of a value used twice belongs to neither use.
+    """
+
+    def __init__(self) -> None:
+        # The underscore keeps newer JAX from printing it in jaxprs.
+        self.params["_settings"] = _settings()
+        super().__init__()
+
+    def __init_subclass__(cls, **kwargs: Any) -> None:
+        super().__init_subclass__(**kwargs)
+        for name in (
+            "expand",
+            "jvp",
+            "vjp_fwd",
+            "vjp_bwd_retval",
+            "transpose_retval",
+            "batch",
+        ):
+            if name in vars(cls):
+                setattr(cls, name, _as_bound(vars(cls)[name]))
+
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        cts = self.transpose_retval(out_ct, *maybe_accums)
+        for acc, ct in zip(maybe_accums, cts, strict=True):
+            if not isinstance(acc, DW):
+                acc.accum(ct)
+
+
+class _LinearPrim(_Prim):
     """A primitive that is linear in all its differentiable inputs.
 
     `jax.checkpoint` transposes the tangent program itself rather than calling
@@ -374,7 +440,7 @@ _UNARY: dict[str, Callable[[ops.Pair], ops.Pair]] = {
 }
 
 
-class Elementwise(HiPrim):
+class Elementwise(_Prim):
     """Elementwise double-word arithmetic. ``op`` names it; ``n`` is a power."""
 
     def __init__(self, op: str, *avals: DWTy, n: int = 0) -> None:
@@ -539,32 +605,27 @@ class Elementwise(HiPrim):
             case _:  # unary: linear in its tangent, so transpose = same map
                 return (self._tangent(args, out, [g]),)
 
-    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+    def transpose_retval(self, out_ct: Any, *args: Any) -> tuple[Any, ...]:
         # The tangent program only multiplies and divides a tangent by a primal,
         # and adds, subtracts and negates tangents. An operand that is a `DW` is
         # a value; any other is the accumulator of a linear input.
         g = instantiate_zeros(out_ct)
-        linear_in = [not isinstance(a, DW) for a in maybe_accums]
-        cts: tuple[Any, ...]
+        linear_in = [not isinstance(a, DW) for a in args]
         match self.op, linear_in:
             case ("mul", [True, False]):
-                cts = (mul(g, maybe_accums[1]), None)
+                return (mul(g, args[1]), None)
             case ("mul", [False, True]):
-                cts = (None, mul(g, maybe_accums[0]))
+                return (None, mul(g, args[0]))
             case ("div", [True, False]):
-                cts = (div(g, maybe_accums[1]), None)
+                return (div(g, args[1]), None)
             case ("add", _):
-                cts = (g, g)
+                return (g, g)
             case ("sub", _):
-                cts = (g, neg(g))
+                return (g, neg(g))
             case ("neg", _):
-                cts = (neg(g),)
-            case _:
-                msg = f"{self.op} is not linear in operands {linear_in}"
-                raise NotImplementedError(msg)
-        for acc, ct, is_linear in zip(maybe_accums, cts, linear_in, strict=True):
-            if is_linear:
-                acc.accum(ct)
+                return (neg(g),)
+        msg = f"{self.op} is not linear in operands {linear_in}"
+        raise NotImplementedError(msg)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         args = [
@@ -700,7 +761,7 @@ def integer_pow(x: DW, n: int) -> DW:
 # Comparisons
 
 
-class Compare(HiPrim):
+class Compare(_Prim):
     """``x <op> y`` for a comparison ``op`` in lt, le, gt, ge, eq, ne, lt_to, ..."""
 
     def __init__(self, op: str, x_aval: DWTy, y_aval: DWTy) -> None:
@@ -907,7 +968,7 @@ def reduce_sum(x: DW, axes: tuple[int, ...]) -> DW:
     return Sum(_ty(x), tuple(sorted(axes)), resolve_impl())(x)
 
 
-class Matmul(HiPrim):
+class Matmul(_Prim):
     """Batched matrix product ``(B, M, K) @ (B, K, N) -> (B, M, N)``."""
 
     def __init__(self, a_aval: DWTy, b_aval: DWTy, impl: str) -> None:
@@ -936,17 +997,16 @@ class Matmul(HiPrim):
         (a, b), g = res, instantiate_zeros(g)
         return (matmul(g, _swap(b)), matmul(_swap(a), g))
 
-    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+    def transpose_retval(self, out_ct: Any, *args: Any) -> tuple[Any, ...]:
         # Linear in one operand; the other is a value.
-        (a, b), g = maybe_accums, instantiate_zeros(out_ct)
+        (a, b), g = args, instantiate_zeros(out_ct)
         match isinstance(a, DW), isinstance(b, DW):
             case (False, True):
-                a.accum(matmul(g, _swap(b)))
+                return (matmul(g, _swap(b)), None)
             case (True, False):
-                b.accum(matmul(_swap(a), g))
-            case _:
-                msg = "matmul is linear in exactly one operand"
-                raise NotImplementedError(msg)
+                return (None, matmul(_swap(a), g))
+        msg = "matmul is linear in exactly one operand"
+        raise NotImplementedError(msg)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         size = axis_data.size
@@ -986,7 +1046,7 @@ _LINALG: dict[Primitive, Callable[..., Any]] = {
 }
 
 
-class Linalg(HiPrim):
+class Linalg(_Prim):
     """A `jax.lax.linalg` primitive on `DW` operands.
 
     The value comes from the algorithm in `linalg`. The derivatives are JAX's
@@ -1034,12 +1094,12 @@ class Linalg(HiPrim):
         # may be infinite, and 0 times that is NaN.
         return _quaxed(lambda f, g: f(g), f_vjp, g)
 
-    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+    def transpose_retval(self, out_ct: Any, *args: Any) -> tuple[Any, ...]:
         # A tangent program only solves for a tangent `b`, with `a` a value.
-        a, b = maybe_accums
+        a, _ = args
         params = dict(self.prim_params)
         params["transpose_a"] = not params["transpose_a"]
-        b.accum(linalg_bind(self.prim, a, instantiate_zeros(out_ct), **params))
+        return None, linalg_bind(self.prim, a, instantiate_zeros(out_ct), **params)
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:
         args = [
@@ -1055,7 +1115,7 @@ def linalg_bind(prim: Primitive, *args: DW, **params: Any) -> Any:
     return Linalg(prim, _freeze(params), *map(_ty, args))(*args)
 
 
-class SolutionOf(HiPrim):
+class SolutionOf(_Prim):
     """The solution ``x`` of a linear solve, tied to the matrix it came from.
 
     The value is ``x``, and the derivative with respect to the matrix raises.
@@ -1094,7 +1154,8 @@ class SolutionOf(HiPrim):
         zeros = map(_zero_like, self.in_avals[1:])
         return self(instantiate_zeros(g), *matrix), *zeros
 
-    def transpose(self, out_ct: Any, x: Any, *matrix: Any) -> None:
+    def transpose(self, out_ct: Any, *maybe_accums: Any) -> None:
+        x, *matrix = maybe_accums
         x.accum(self(instantiate_zeros(out_ct), *matrix))
 
     def batch(self, axis_data: Any, args: Any, dims: Any) -> Any:

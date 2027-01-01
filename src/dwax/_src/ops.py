@@ -86,6 +86,22 @@ def precision(
     They are read when a function is traced and are part of JAX's jit cache
     keys, so a jitted function re-traces when they change.
 
+    The block covers the `dwax.pair` and `DoubleWord` operations traced or run
+    inside it, also where it is itself inside a jitted function: two operations
+    of one function can have different settings. A `DoubleWord` operation keeps
+    its settings in its derivatives and under `jax.vmap`, wherever those are
+    taken. Cotangents of a value used more than once are added under the settings
+    in force where the gradient is taken.
+
+    JAX transforms used inside `quax.quaxify` are the exception. They see plain
+    `jax.lax` operations, which keep no settings:
+
+    - a block in a function given to `jax.jit`, `jax.checkpoint` or control flow
+      (`jax.lax.scan`, `jax.lax.cond`, ...) there has no effect: put the block
+      around that call;
+    - the backward pass of `jax.grad` there has the settings in force where the
+      gradient is taken, not those of a block in the function.
+
     - `checks`: ``"ieee"`` (default) returns ``(fl(x op y), 0)`` wherever the
       plain result is inf or NaN, and IEEE's signed zeros. ``"none"`` skips
       those fix-ups (an ``isfinite`` and a few selects per operation), and
