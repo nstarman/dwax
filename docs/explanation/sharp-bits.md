@@ -177,6 +177,54 @@ with JAX 0.12.2 in December 2026; expect other ratios on other machines. On a
 CPU with native float64, float32 pairs are therefore a test bed; the point is
 hardware where float64 is missing or slow, or precision past float64.
 
+## What a `precision` block covers
+
+[`dwax.precision`](../reference/api/dwax.md) trades accuracy or special values
+for speed. A `with` block applies to the operations inside it, and may itself be
+inside a jitted function, so one function can mix settings. A `DoubleWord`
+operation records the settings it is made under, and its derivatives and its
+batched form under `jax.vmap` use them too.
+
+It has to be made inside the block, though, and under `quaxify` that is not
+always where it is written. `jax.lax.scan` first traces its body to plain
+`jax.lax` operations, and they become double-word operations only when `quaxify`
+runs the result, after a block in the body has ended. Put the block around the
+`scan`:
+
+```python
+import jax
+import jax.numpy as jnp
+import numpy as np
+import quax
+
+import dwax
+
+x = dwax.DoubleWord.from_numpy(np.array([np.inf, 1.0]))
+
+
+def in_the_body(x):
+    def double(c, _):
+        with dwax.precision(checks="none"):
+            return c + c, None
+
+    return jax.lax.scan(double, x, length=1)[0]
+
+
+def around(x):
+    with dwax.precision(checks="none"):
+        return jax.lax.scan(lambda c, _: (c + c, None), x, length=1)[0]
+
+
+print(jax.jit(quax.quaxify(in_the_body))(x).hi)  # [inf  2.]: no effect
+print(jax.jit(quax.quaxify(around))(x).hi)  # [nan  2.]: inf is not fixed up
+```
+
+The same goes for `cond`, `while_loop`, `jit` and `checkpoint` inside `quaxify`.
+For `jax.grad` inside `quaxify`, the block covers the function's value but not
+the backward pass, which has the settings in force around `jax.grad`. With
+`quaxify` inside instead, as in `jax.grad(lambda x: quaxify(f)(x).hi)`, the
+backward pass of each operation keeps that operation's settings.
+
 ## Kernels are opt-in
 
 `dwax.set_kernel_mode("pallas")` routes `dot_general` and `sum` through Pallas
