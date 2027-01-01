@@ -237,14 +237,15 @@ def split_bits(a: Any, /) -> tuple[Any, Any]:
 def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     """Return ``(p, e)`` with ``p + e`` equal to ``a * b`` to ``2**(1 - 2p)``.
 
-    Built only from exact partial products of `split_bits` halves, summed with
-    TwoSum: no rounded product ever enters an addition, so FMA contraction
-    (LLVM on CPU, NVIDIA GPUs and Triton) or a fast-math compiler fusing a
-    multiply into an add cannot change the result. The pair is normalised
-    (``p == fl(p + e)``) and accurate rather than exact: ``e`` carries two
-    roundings, so ``|p + e - a b| <= 2**(1 - 2p) |a b|``. About 24 flops, plus
-    about 25 compares, selects and power-of-two multiplies for the rescaling
-    below. This is the default.
+    Built only from exact partial products of short halves (`split_bits`, or for
+    an even ``p`` a truncating split, see below), summed with TwoSum: no rounded
+    product ever enters an addition, so FMA contraction (LLVM on CPU, NVIDIA
+    GPUs and Triton) or a fast-math compiler fusing a multiply into an add
+    cannot change the result. The pair is normalised (``p == fl(p + e)``) and
+    accurate rather than exact: ``e`` carries two roundings, so
+    ``|p + e - a b| <= 2**(1 - 2p) |a b|``. About 24 flops (about 30 for an even
+    ``p``), plus compares, selects and power-of-two multiplies for the rescaling
+    below (about 25 of them for odd ``p``). This is the default.
 
     Operands are scaled by powers of two, exactly, where flush-to-zero or
     overflow would otherwise reach a partial product: an input too small for
@@ -259,6 +260,13 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     Under ``dwax.precision(checks="none")`` the rescaling and that fix-up are
     skipped (about 24 flops in all): inputs and product must then stay in the
     normal range, above ``2**(2p) * smallest_normal`` and below ``max / 8``.
+
+    The rescaling of small operands and products above is for odd ``p``
+    (float16, float64). For an even ``p`` (float32, bfloat16) the halves are
+    truncated instead of rounded: no half then exceeds its operand, so one rule
+    covers the bottom, and the top is scaled as above. On float32 that path
+    costs about 65 operations instead of about 90, for the same results.
+    ``checks="none"`` keeps the rounded split.
 
     Examples
     --------
@@ -278,6 +286,9 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
         p, pe = fast_two_sum(ah * bh, m)
         return fast_two_sum(p, pe + (me + al * bl))
     fi = jnp.finfo(a.dtype)
+    # No 8-bit types: `split_bits` rejects them on the path below.
+    if a.dtype.itemsize in _INT and (fi.nmant + 1) % 2 == 0:
+        return _two_prod_split_even(a, b)
     k = min(2 * (fi.nmant + 1), int(fi.maxexp) - 1)  # 2**k must be finite
     thr_f = float(fi.smallest_normal) * 2.0**k
     thr = jnp.asarray(thr_f, a.dtype)
@@ -310,6 +321,64 @@ def two_prod_split(a: Array, b: Array, /) -> tuple[Array, Array]:
     m, me = two_sum(ah * bl, al * bh)
     p, pe = fast_two_sum(ah * bh, m)
     p, e = fast_two_sum(p, pe + (me + al * bl))
+    p, e = p * post, e * post
+    ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
+    return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))
+
+
+def _split_trunc(a: Any, /) -> tuple[Any, Any]:
+    """Split `a` into its top ``p / 2`` significand bits and the rest (even ``p``).
+
+    Truncated, so ``|hi| <= |a|`` and ``lo`` has the same sign as `a` and
+    fits in the other ``p / 2`` bits.
+    """
+    sint = _INT[a.dtype.itemsize]  # signed, for Mosaic GPU: see `split_bits`
+    nclear = (jnp.finfo(a.dtype).nmant + 1) // 2
+    bits = lax.bitcast_convert_type(a, sint) & jnp.asarray(-(1 << nclear), sint)
+    h = lax.bitcast_convert_type(bits, a.dtype)
+    return h, a - h
+
+
+def _two_prod_split_even(a: Array, b: Array) -> tuple[Array, Array]:
+    """`two_prod_split` for an even significand precision ``p`` (float32, bfloat16).
+
+    Truncating splits keep every half at most its operand in magnitude, and of
+    its operand's sign, so no partial product exceeds ``|a b|``. The top of the
+    range is scaled as in `two_prod_split`: the rounded sum of the partial
+    products can pass ``|a b|`` by an ulp, and tangents of the halves can
+    overflow before they are added. Below, one rule covers both a tiny operand
+    and a tiny product: the smaller operand is scaled up by ``2**k``, and either
+    the larger one down (a tiny operand, the product unchanged) or the result
+    back down (a tiny product).
+    """
+    fi = jnp.finfo(a.dtype)
+    k = 2 * (fi.nmant + 1)
+    thr = jnp.asarray(float(fi.smallest_normal) * 2.0**k, a.dtype)
+    up, down = jnp.asarray(2.0**k, a.dtype), jnp.asarray(2.0**-k, a.dtype)
+    one = jnp.ones_like(a)
+    naive = a * b  # only compared and selected, never added
+    aa, ab = jnp.abs(a), jnp.abs(b)
+    q = jnp.abs(naive)
+    tiny = q < thr
+    # A product this large has no operand small enough to need scaling.
+    big = q >= jnp.asarray(float(fi.max) / 8, a.dtype)
+    quarter, four = jnp.asarray(0.25, a.dtype), jnp.asarray(4.0, a.dtype)
+    need = jnp.minimum(jnp.minimum(aa, ab), q) < thr
+    f_small = jnp.where(need, up, one)
+    # `^ True`, not `~`: Mosaic GPU cannot lower it on booleans.
+    f_large = jnp.where(big, quarter, jnp.where(need & (tiny ^ True), down, one))
+    a_small = aa <= ab
+    ah, al = _split_trunc(a * jnp.where(a_small, f_small, f_large))
+    bh, bl = _split_trunc(b * jnp.where(a_small, f_large, f_small))
+    m, me = two_sum(ah * bl, al * bh)
+    p, pe = fast_two_sum(ah * bh, m)
+    # Truncated halves make al * bl up to 2**(2 - p) |a b|, larger than pe:
+    # add it error-free and fold it into p, so that the one rounding left is
+    # of a term below ulp(p).
+    t, t_err = two_sum(pe, al * bl)
+    p, r = fast_two_sum(p, t)
+    p, e = fast_two_sum(p, r + (t_err + me))
+    post = jnp.where(tiny, down, jnp.where(big, four, one))
     p, e = p * post, e * post
     ok = jnp.isfinite(naive) & (naive != 0) & jnp.isfinite(p)
     return jnp.where(ok, p, naive), jnp.where(ok, e, jnp.zeros_like(e))

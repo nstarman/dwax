@@ -197,6 +197,12 @@ def test_split_bits(any_dtype):
     assert max(_sig_bits(v) for v in _frac(low) if v) <= keep
 
 
+def test_two_prod_split_rejects_8_bit_dtypes():
+    x = jnp.ones(2, jnp.float8_e4m3fn)  # even precision, but split_bits has no rule
+    with pytest.raises(TypeError, match="split_bits does not support"):
+        two_prod_split(x, x)
+
+
 def test_split_bits_near_max_does_not_overflow():
     big = jnp.asarray(jnp.finfo(jnp.float32).max)
     h, low = split_bits(big)
@@ -274,3 +280,34 @@ def test_two_prod_fma_keeps_checks_of_its_trace():
         want = traced.lower().as_text()
     assert traced.lower().as_text() == want
     assert f.trace(s, s).lower().as_text() != want
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+@pytest.mark.parametrize("dtype", [jnp.float32, jnp.bfloat16], ids=["f32", "bf16"])
+def test_two_prod_split_even_precision_is_exact(dtype, jit):
+    # Truncated halves (even p): from 2**(2p) * smallest_normal up, p == fl(a b)
+    # and p + e == a b exactly.
+    rng = np.random.default_rng(8)
+    n = 20000
+    a = rng.uniform(1, 2, n) * 2.0 ** rng.integers(-60, 60, n)
+    b = rng.uniform(1, 2, n) * rng.choice([-1, 1], n) * 2.0 ** rng.integers(-60, 60, n)
+    a, b = jnp.asarray(a, dtype), jnp.asarray(b, dtype)
+    p, e = (jax.jit(two_prod_split) if jit else two_prod_split)(a, b)
+    a64, b64 = np.asarray(a, np.float64), np.asarray(b, np.float64)
+    ab = a64 * b64  # exact: at most 2 * 24 bits
+    fi = jnp.finfo(dtype)
+    ok = np.abs(ab) >= float(fi.smallest_normal) * 2.0 ** (2 * (fi.nmant + 1))
+    np.testing.assert_array_equal(np.asarray(p)[ok], np.asarray(a * b)[ok])
+    got = np.asarray(p, np.float64) - ab + np.asarray(e, np.float64)
+    assert np.all(got[ok] == 0)
+
+
+@pytest.mark.parametrize("jit", [False, True], ids=["eager", "jit"])
+def test_two_prod_split_keeps_the_error_term_next_to_overflow(jit):
+    # ah*bl + al*bh rounds up here: ah*bh plus it is max, and al*bl on top is inf.
+    a = jnp.float32(float.fromhex("0x1.0036480000000p+63"))
+    b = jnp.float32(float.fromhex("0x1.ff93860000000p+64"))
+    f = jax.jit(two_prod_split) if jit else two_prod_split
+    for x, y in ((a, b), (-a, b), (b, -a)):
+        p, e = f(x, y)
+        assert np.float64(p) + np.float64(e) == np.float64(x) * np.float64(y)
